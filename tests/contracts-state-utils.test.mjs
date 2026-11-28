@@ -545,6 +545,14 @@ describe("cruce de hasta 2 personas VIP (Director + Actor / Actor + Actor)", () 
     assert.equal(contracts.canCombinePersonFilter({ director: null, actor: "Al Pacino", actor2: "Robert De Niro" }, "actor", "Joe Pesci", true, true), true);
     assert.equal(contracts.canCombinePersonFilter({ director: null, actor: "Al Pacino", actor2: "Robert De Niro" }, "actor", "Robert De Niro", true, true), false);
     assert.equal(contracts.canCombinePersonFilter({ director: null, actor: "Al Pacino", actor2: "Robert De Niro" }, "director", "Michael Mann", true, true), true);
+
+    // Bloquea cruzar a la misma persona consigo misma como Director y Actor
+    assert.equal(contracts.canCombinePersonFilter({ director: "Clint Eastwood", actor: null, actor2: null }, "actor", "Clint Eastwood", true, true), false);
+    assert.equal(contracts.canCombinePersonFilter({ director: null, actor: "Clint Eastwood", actor2: null }, "director", "Clint Eastwood", true, true), false);
+    assert.equal(contracts.canCombinePersonFilter({ director: "Clint Eastwood", actor: "Morgan Freeman", actor2: null }, "actor", "Clint Eastwood", true, true), false);
+    assert.equal(contracts.canCombinePersonFilter({ director: "Sergio Leone", actor: "Clint Eastwood", actor2: null, primaryPersonRole: "actor" }, "director", "Clint Eastwood", true, true), false);
+    // Pero si está como actor2 (2º VIP), sí puede sustituirse por sí mismo como director respecto al 1º VIP distinto
+    assert.equal(contracts.canCombinePersonFilter({ director: null, actor: "Morgan Freeman", actor2: "Clint Eastwood", primaryPersonRole: "actor" }, "director", "Clint Eastwood", true, true), true);
   });
 
   test("combinePersonFilter, promoción de actor2 y URLs bidireccionales respetan los contratos", () => {

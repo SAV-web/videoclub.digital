@@ -8,6 +8,7 @@
 import { CONFIG, CSS_CLASSES, SELECTORS, ICONS, DEFAULTS, FILTER_CONFIG, STUDIO_DATA, REGIONAL_GROUPS } from "./constants.js";
 import { fetchMovies } from "./api.js";
 import { triggerPopAnimation, createElement, getAdjustedTotalPages, runWhenIdle, parseYearRangeRaw, formatYearRangeLabel } from "./utils.js";
+import { getOrderedActivePeople } from "./contracts.js";
 import { getActiveFilters, getTotalMovies, hasActiveMeaningfulFilters, appEvents, getWatchlistCount, getCurrentPage } from "./state.js";
 import { ActiveFilters } from "./types.js";
 
@@ -858,16 +859,10 @@ export function updateMobileStatusBar(
       .map(w => w.charAt(0).toUpperCase() + w.slice(1))
       .join(" ");
 
-    // 1. Director y/o Actores (VIP o cruce de hasta 2 personas)
-    if (filters.director) {
-      segments.push(formatPersonLabel(filters.director));
-    }
-    if (filters.actor) {
-      segments.push(formatPersonLabel(filters.actor));
-    }
-    if (filters.actor2 && !filters.director) {
-      segments.push(formatPersonLabel(filters.actor2));
-    }
+    // 1. Director y/o Actores (VIP o cruce de hasta 2 personas respetando orden primario)
+    getOrderedActivePeople(filters).forEach((entry) => {
+      segments.push(formatPersonLabel(entry.name));
+    });
 
     // 2. Género e inclusiones/exclusiones
     if (filters.genre) {

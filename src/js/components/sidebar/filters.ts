@@ -70,7 +70,7 @@ function renderSidebarAutocomplete(formElement: HTMLFormElement, suggestions: st
   const filterType = formElement.dataset.filterType || "";
   const isPersonAutocomplete = filterType === "director" || filterType === "actor";
   const activeFilters = isPersonAutocomplete ? getActiveFilters() : null;
-  if (isPersonAutocomplete && activeFilters && getActivePeopleCount(activeFilters) === 1) {
+  if (isPersonAutocomplete && activeFilters && getActivePeopleCount(activeFilters) > 0) {
     void loadVipSlugs();
   }
   const isCurrentVip = activeFilters ? isPrimaryActivePersonVip(activeFilters, getCachedPersonDetails) : false;
@@ -128,8 +128,7 @@ export function refreshOpenPersonAutocomplete(): void {
 // Actualiza el estado visual de los controles de filtro (activo / excluido / botón '+' de combinación)
 function updateAllFilterControls(): void {
   const activeFilters = getActiveFilters();
-  const activePeopleCount = getActivePeopleCount(activeFilters);
-  if (activePeopleCount === 1) {
+  if (getActivePeopleCount(activeFilters) > 0) {
     void loadVipSlugs();
   }
   const isCurrentVip = isPrimaryActivePersonVip(activeFilters, getCachedPersonDetails);

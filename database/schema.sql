@@ -192,7 +192,6 @@ CREATE TABLE public.movie_studios (
 
 CREATE TABLE public.people_staging (
   name text NOT NULL,
-  name_norm text,
   type text,
   slug text,
   birthday text,

@@ -483,13 +483,20 @@ export function normalizeFilterValue(key: string, value: unknown): unknown {
 }
 
 export function normalizeActiveFilters(filters: Partial<ActiveFilters> = {}): ActiveFilters {
-  const director = normalizeNullableText(filters.director);
+  let director = normalizeNullableText(filters.director);
   let actor = normalizeNullableText(filters.actor);
   let actor2 = normalizeNullableText(filters.actor2);
 
   if (!actor && actor2) {
     actor = actor2;
     actor2 = null;
+  }
+  if (director && actor && toSlug(director) === toSlug(actor)) {
+    if (filters.primaryPersonRole === "actor") {
+      director = null;
+    } else {
+      actor = null;
+    }
   }
   if (director && actor && actor2) {
     actor2 = null;
@@ -535,7 +542,7 @@ export interface ActivePersonEntry {
  * Devuelve las personas activas ordenadas según el rol primario elegido (1 o 2).
  */
 export function getOrderedActivePeople(
-  filters: Pick<ActiveFilters, "director" | "actor" | "actor2" | "primaryPersonRole">
+  filters: Partial<Pick<ActiveFilters, "director" | "actor" | "actor2" | "primaryPersonRole">>
 ): ActivePersonEntry[] {
   const entries: ActivePersonEntry[] = [];
   if (filters.primaryPersonRole === "actor" && filters.actor) {
@@ -562,6 +569,7 @@ export function getActivePeopleCount(
  *  - 1 o 2 personas activas actualmente y el primer VIP ancla debe ser VIP.
  *  - La persona destino también debe pertenecer a la selección VIP.
  *  - Permitido: Director + Actor o Actor + Actor (nunca 2 Directores).
+ *  - Nunca permite cruzar a la misma persona consigo misma como Director y Actor.
  *  - Si ya hay 2 personas activas, pulsar '+' sustituye al segundo VIP sin repetir personas activas.
  */
 export function canCombinePersonFilter(
@@ -574,19 +582,15 @@ export function canCombinePersonFilter(
   if (!isCurrentVip || !isTargetVip || !targetName || !targetName.trim()) return false;
   const activeCount = getActivePeopleCount(filters);
   if (activeCount < 1 || activeCount > 2) return false;
-  if (targetType === "director" && filters.director) {
-    if (filters.primaryPersonRole !== "actor" || !filters.actor) return false;
-    if (toSlug(filters.director) === toSlug(targetName)) return false;
+  const targetSlug = toSlug(targetName);
+  if (!targetSlug) return false;
+
+  if (targetType === "director" && filters.director && (filters.primaryPersonRole !== "actor" || !filters.actor)) {
+    return false;
   }
-  if (targetType === "actor") {
-    const targetSlug = toSlug(targetName);
-    if (
-      (filters.actor && toSlug(filters.actor) === targetSlug) ||
-      (filters.actor2 && toSlug(filters.actor2) === targetSlug)
-    ) {
-      return false;
-    }
-  }
+  if (filters.director && toSlug(filters.director) === targetSlug) return false;
+  if (filters.actor && toSlug(filters.actor) === targetSlug) return false;
+  if (targetType === "actor" && filters.actor2 && toSlug(filters.actor2) === targetSlug) return false;
   return true;
 }
 

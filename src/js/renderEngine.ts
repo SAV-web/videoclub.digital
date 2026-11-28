@@ -254,8 +254,9 @@ function syncAndResolveAllVips(
 }
 
 /**
- * Alimenta el mapa de colaboradores del único VIP activo; si existen filtros
- * reductores evita sellar la caché para no ocultar coincidencias del catálogo íntegro.
+ * Alimenta el mapa de colaboradores del primer VIP activo (ancla del cruce); si hay
+ * filtros reductores o un segundo VIP activo evita sellar la caché con resultados parciales
+ * y completa en segundo plano toda la filmografía del VIP primario.
  */
 function syncActivePersonCollaborators(
   filters: ActiveFilters,
@@ -263,11 +264,12 @@ function syncActivePersonCollaborators(
   totalMovies: number,
   page: number
 ): void {
-  if (filters.myList || filters.searchTerm || getActivePeopleCount(filters) !== 1) return;
-  const role = filters.director ? "director" : "actor";
-  const personName = filters.director || filters.actor;
-  if (!personName) return;
+  const activePeopleCount = getActivePeopleCount(filters);
+  if (filters.myList || filters.searchTerm || activePeopleCount < 1 || activePeopleCount > 2) return;
+  const primary = getOrderedActivePeople(filters)[0];
+  if (!primary) return;
 
+  const hasSecondaryPerson = activePeopleCount > 1;
   const hasNarrowingFilters = Boolean(
     filters.genre ||
     filters.year ||
@@ -278,18 +280,19 @@ function syncActivePersonCollaborators(
     filters.excludedGenres.length > 0 ||
     filters.excludedCountries.length > 0
   );
+  const isPartialSample = hasNarrowingFilters || hasSecondaryPerson;
 
-  seedPersonCollaborators(role, personName, movies, totalMovies, page, !hasNarrowingFilters);
+  seedPersonCollaborators(primary.role, primary.name, movies, totalMovies, page, !isPartialSample);
 
-  const needsMorePages = hasNarrowingFilters || totalMovies < 0 || totalMovies > movies.length || page > 1;
+  const needsMorePages = isPartialSample || totalMovies < 0 || totalMovies > movies.length || page > 1;
   if (needsMorePages) {
-    const startOffset = !hasNarrowingFilters && page === 1 ? movies.length : 0;
+    const startOffset = !isPartialSample && page === 1 ? movies.length : 0;
     runWhenIdle(() => {
       void ensureFullCollaborators(
-        role,
-        personName,
-        hasNarrowingFilters ? -1 : totalMovies,
-        (offset, limit) => fetchMovies({ [role]: personName, sort: filters.sort }, 1, limit, null, hasNarrowingFilters || totalMovies < 0, offset),
+        primary.role,
+        primary.name,
+        isPartialSample ? -1 : totalMovies,
+        (offset, limit) => fetchMovies({ [primary.role]: primary.name, sort: filters.sort }, 1, limit, null, isPartialSample || totalMovies < 0, offset),
         startOffset
       );
     });

@@ -800,4 +800,72 @@ describe("Componente Sidebar (src/js/components/sidebar.ts) - Tests de Caracteri
       true
     );
   });
+
+  test("Entrada directa con 2 VIPs activos: carga colaboradores del 1er VIP y mantiene '+' en sidebar y buscador", async () => {
+    stateModule.resetFiltersState();
+    stateModule.syncStateWithUrl("/actor/ewan-mcgregor/", "?actor2=nicole-kidman");
+
+    vipModule.seedPersonCollaborators(
+      "actor",
+      "Ewan McGregor",
+      [
+        { parsedDirectors: ["Baz Luhrmann"], parsedActors: ["Ewan McGregor", "Nicole Kidman"] },
+        { parsedDirectors: ["Michael Bay"], parsedActors: ["Ewan McGregor", "Scarlett Johansson"] }
+      ],
+      2,
+      1,
+      false
+    );
+
+    const supabase = await apiModule.getSupabase();
+    const origRpc = supabase.rpc;
+    supabase.rpc = (fn) => {
+      const data = fn === "get_actor_suggestions"
+        ? [{ suggestion: "Scarlett Johansson" }, { suggestion: "Nicole Kidman" }, { suggestion: "Brad Pitt" }]
+        : { items: [], total: 0 };
+      const p = Promise.resolve({ data, error: null });
+      p.abortSignal = () => p;
+      return p;
+    };
+
+    const actorForm = filterFormsMap["actor"];
+    const actorInput = filterInputsMap["actor"];
+    const findButtons = (el) => {
+      const res = [];
+      const walk = (n) => {
+        for (const ch of n.children || []) {
+          if (ch.classList?.contains("person-combine-btn")) res.push(ch);
+          walk(ch);
+        }
+      };
+      walk(el);
+      return res;
+    };
+
+    try {
+      sidebarModule.initSidebar();
+      sidebarModule.renderFilterPills();
+      await new Promise((r) => setTimeout(r, 20));
+
+      actorInput.value = "joh";
+      actorInput.dispatchEvent({ type: "input", target: actorInput });
+      await new Promise((r) => setTimeout(r, 480));
+
+      const items = actorForm.querySelectorAll(".sidebar-autocomplete-item");
+      assert.equal(items.length, 3);
+      assert.equal(findButtons(items[0]).length, 1, "Scarlett Johansson coincide con el 1er VIP -> debe mostrar '+' aun con 2 VIPs activos");
+      assert.equal(findButtons(items[1]).length, 0, "Nicole Kidman ya es el 2º VIP activo -> no debe mostrar '+'");
+      assert.equal(findButtons(items[2]).length, 0, "Brad Pitt no comparte película -> sin '+'");
+
+      // Pulsar '+' sustituye al 2º VIP manteniendo al 1er VIP como ancla
+      actorForm.dispatchEvent({ type: "click", target: findButtons(items[0])[0] });
+      await new Promise((r) => setTimeout(r, 50));
+      assert.equal(stateModule.getActiveFilters().actor, "ewan mcgregor");
+      assert.equal(stateModule.getActiveFilters().actor2, "Scarlett Johansson");
+    } finally {
+      actorInput.value = "";
+      supabase.rpc = origRpc;
+      sidebarModule.disposeSidebarEvents();
+    }
+  });
 });

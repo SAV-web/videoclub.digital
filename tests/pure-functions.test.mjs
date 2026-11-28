@@ -200,6 +200,42 @@ describe("seo.ts (Metadatos SEO y Esquemas JSON-LD)", () => {
     const schemaStudio = seoModule.buildBreadcrumbSchema({ studio: "warner" }, "https://videoclub.digital/");
     assert.strictEqual(schemaStudio.itemListElement[2].name, "Warner Bros.");
     assert.strictEqual(schemaStudio.itemListElement[2].item, "https://videoclub.digital/warner/");
+
+    // 4. Doble VIP con actor como rol primario + director secundario
+    const schemaActorFirst = seoModule.buildBreadcrumbSchema(
+      { actor: "Al Pacino", director: "Brian De Palma", primaryPersonRole: "actor" },
+      "https://videoclub.digital/"
+    );
+    assert.strictEqual(schemaActorFirst.itemListElement[2].name, "Al Pacino + Brian De Palma");
+    assert.strictEqual(
+      schemaActorFirst.itemListElement[2].item,
+      "https://videoclub.digital/actor/al-pacino/?director=brian-de-palma"
+    );
+  });
+
+  test("buildSeoTitle y buildSeoDescription respetan primaryPersonRole === 'actor' en cruces VIP", () => {
+    const titleActFirst = seoModule.buildSeoTitle({
+      actor: "al pacino",
+      director: "brian de palma",
+      primaryPersonRole: "actor",
+      mediaType: "all",
+    });
+    assert.strictEqual(titleActFirst.ogTitle, "Películas y series con Al Pacino de Brian De Palma");
+
+    const titleDirFirst = seoModule.buildSeoTitle({
+      actor: "al pacino",
+      director: "brian de palma",
+      primaryPersonRole: "director",
+      mediaType: "all",
+    });
+    assert.strictEqual(titleDirFirst.ogTitle, "Películas y series de Brian De Palma con Al Pacino");
+
+    const descActFirst = seoModule.buildSeoDescription("Películas", {
+      actor: "Al Pacino",
+      director: "Brian De Palma",
+      primaryPersonRole: "actor",
+    });
+    assert.ok(descActFirst.includes("con Al Pacino, dirigidas por Brian De Palma"));
   });
 
   test("buildSeoDescription genera meta descripción dentro del límite de 160 caracteres", () => {

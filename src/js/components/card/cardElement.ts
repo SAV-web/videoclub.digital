@@ -320,14 +320,15 @@ export function handleCardClick(this: MovieCardElement | void, event: MouseEvent
   }
   const isPerson = card.classList.contains('person-card');
 
-  // 0. Botón de alternancia de rol en VIP (Director <-> Actor) o retrato clickable en ficha VIP dual
+  // 0. Botón de alternancia de rol en VIP (Director <-> Actor) o retrato clickable en ficha VIP dual (entra al VIP)
   const dualPortraitBtn = target.closest<HTMLElement>('.dual-vip-portrait');
   if (dualPortraitBtn) {
     event.preventDefault();
     event.stopPropagation();
-    const removeKey = dualPortraitBtn.dataset.removeFilterKey;
-    if (removeKey === "director" || removeKey === "actor" || removeKey === "actor2") {
-      appEvents.emit("filter:apply", { type: removeKey, value: null });
+    const targetRole = dualPortraitBtn.dataset.targetRole;
+    const personName = dualPortraitBtn.dataset.personName;
+    if ((targetRole === "director" || targetRole === "actor") && personName) {
+      appEvents.emit("filter:apply", { type: targetRole, value: personName });
     }
     return;
   }
@@ -1067,24 +1068,25 @@ export function createDualPersonCardElement(
   const [primary, secondary] = people;
   if (!primary || !secondary) return frag;
 
-  const resolveRemoveFilterKey = (person: PersonDetails, idx: 0 | 1): "director" | "actor" | "actor2" => {
-    if (filterKeys?.[idx]) return filterKeys[idx];
+  const resolveTargetRole = (person: PersonDetails, idx: 0 | 1): "director" | "actor" => {
+    if (filterKeys?.[idx]) return filterKeys[idx] === "director" ? "director" : "actor";
     const active = getActiveFilters();
     const pSlug = toSlug(person.slug || person.name);
     if (active.director && toSlug(active.director) === pSlug) return "director";
-    if (active.actor && toSlug(active.actor) === pSlug) return "actor";
-    if (active.actor2 && toSlug(active.actor2) === pSlug) return "actor2";
-    return idx === 0 ? "actor" : "actor2";
+    if ((active.actor && toSlug(active.actor) === pSlug) || (active.actor2 && toSlug(active.actor2) === pSlug)) {
+      return "actor";
+    }
+    return person.currentRole || (person.type === "D" ? "director" : "actor");
   };
 
-  const createPortraitSlot = (person: PersonDetails, slotClass: string, removeFilterKey: "director" | "actor" | "actor2"): HTMLElement => {
+  const createPortraitSlot = (person: PersonDetails, slotClass: string, targetRole: "director" | "actor"): HTMLElement => {
     const slot = createElement("button", {
       type: "button",
       className: `dual-vip-portrait ${slotClass}`,
-      dataset: { removeFilterKey },
+      dataset: { targetRole, personName: person.name },
       attributes: {
-        "aria-label": `Quitar filtro de ${person.name}`,
-        title: `Quitar ${person.name}`
+        "aria-label": `Ver filmografía de ${person.name}`,
+        title: `Ver filmografía de ${person.name}`
       }
     });
     const img = createElement("img", {
@@ -1092,18 +1094,14 @@ export function createDualPersonCardElement(
       attributes: { width: "428", height: "535" }
     }) as HTMLImageElement;
     applyPersonPortraitImage(img, person);
-    const removeBadge = createElement("span", {
-      className: "dual-vip-remove-badge",
-      attributes: { "aria-hidden": "true" }
-    });
-    slot.append(img, removeBadge);
+    slot.appendChild(img);
     return slot;
   };
 
   const poster = createElement("div", { className: "poster-container dual-vip-poster" });
   poster.append(
-    createPortraitSlot(primary, "dual-vip-portrait--primary", resolveRemoveFilterKey(primary, 0)),
-    createPortraitSlot(secondary, "dual-vip-portrait--secondary", resolveRemoveFilterKey(secondary, 1)),
+    createPortraitSlot(primary, "dual-vip-portrait--primary", resolveTargetRole(primary, 0)),
+    createPortraitSlot(secondary, "dual-vip-portrait--secondary", resolveTargetRole(secondary, 1)),
     createElement("div", { className: "poster-overlay-guard" })
   );
 

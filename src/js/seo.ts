@@ -3,6 +3,7 @@
 // src/js/seo.ts
 import { CONFIG, FILTER_CONFIG, STUDIO_DATA } from "./constants.js";
 import { getActiveFilters, stateToPrettyUrl } from "./state.js";
+import { getOrderedActivePeople } from "./contracts.js";
 import { capitalizeWords, getPosterUrl } from "./utils.js";
 import { ActiveFilters, Movie, MappedMovie } from "./types.js";
 
@@ -52,7 +53,9 @@ export function buildSeoTitle(filters: ActiveFilters): SeoTitleResult {
   } else if (genre) {
     title = `${baseNoun} de ${capitalizeWords(genre)}`;
   } else if (director && actor) {
-    title = `${baseNoun} de ${capitalizeWords(director)} con ${capitalizeWords(actor)}`;
+    title = filters.primaryPersonRole === "actor"
+      ? `${baseNoun} con ${capitalizeWords(actor)} de ${capitalizeWords(director)}`
+      : `${baseNoun} de ${capitalizeWords(director)} con ${capitalizeWords(actor)}`;
   } else if (director) {
     title = `${baseNoun} de ${capitalizeWords(director)}`;
   } else if (actor && actor2) {
@@ -90,11 +93,16 @@ export function buildSeoDescription(noun: string, filters: ActiveFilters, movies
     const parts: string[] = [];
     if (filters.genre) parts.push(`género ${filters.genre}`);
     if (filters.country) parts.push(`de ${filters.country}`);
-    if (filters.director) parts.push(`dirigidas por ${filters.director}`);
-    if (filters.actor && filters.actor2) {
-      parts.push(`con ${filters.actor} y ${filters.actor2}`);
-    } else if (filters.actor) {
+    if (filters.primaryPersonRole === "actor" && filters.actor && filters.director) {
       parts.push(`con ${filters.actor}`);
+      parts.push(`dirigidas por ${filters.director}`);
+    } else {
+      if (filters.director) parts.push(`dirigidas por ${filters.director}`);
+      if (filters.actor && filters.actor2) {
+        parts.push(`con ${filters.actor} y ${filters.actor2}`);
+      } else if (filters.actor) {
+        parts.push(`con ${filters.actor}`);
+      }
     }
     if (filters.year && filters.year !== `${CONFIG.YEAR_MIN}-${CONFIG.YEAR_MAX}`) {
       parts.push(filters.year.includes("-") ? `del periodo ${formatYearPeriod(filters.year)}` : `del año ${filters.year}`);
@@ -208,20 +216,17 @@ export function buildBreadcrumbSchema(filters: ActiveFilters = {} as ActiveFilte
   } else if (filters.studio) {
     const studioInfo = STUDIO_DATA[filters.studio as keyof typeof STUDIO_DATA];
     filterName = (studioInfo && studioInfo.title) ? studioInfo.title : filters.studio;
-  } else if (filters.director && filters.actor) {
-    filterName = `${filters.director} + ${filters.actor}`;
-  } else if (filters.director) {
-    filterName = filters.director;
-  } else if (filters.actor && filters.actor2) {
-    filterName = `${filters.actor} + ${filters.actor2}`;
-  } else if (filters.actor) {
-    filterName = filters.actor;
-  } else if (filters.genre) {
-    filterName = filters.genre;
-  } else if (filters.country) {
-    filterName = filters.country;
-  } else if (filters.year && filters.year !== `${CONFIG.YEAR_MIN}-${CONFIG.YEAR_MAX}`) {
-    filterName = filters.year;
+  } else {
+    const orderedPeople = getOrderedActivePeople(filters);
+    if (orderedPeople.length > 0) {
+      filterName = orderedPeople.map((p) => p.name).join(" + ");
+    } else if (filters.genre) {
+      filterName = filters.genre;
+    } else if (filters.country) {
+      filterName = filters.country;
+    } else if (filters.year && filters.year !== `${CONFIG.YEAR_MIN}-${CONFIG.YEAR_MAX}`) {
+      filterName = filters.year;
+    }
   }
 
   if (filterName) {

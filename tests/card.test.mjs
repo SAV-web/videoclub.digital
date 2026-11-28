@@ -967,10 +967,12 @@ describe("Componente Card (src/js/components/card.ts) - Tests de Caracterizació
     assert.equal(secondaryImg.alt, "Foto de Nicolas Cage");
     assert.ok(String(primaryImg.style.backgroundImage).includes("martin"));
     assert.ok(String(secondaryImg.style.backgroundImage).includes("cage"));
-    assert.equal(primarySlot.dataset.removeFilterKey, "director");
-    assert.equal(secondarySlot.dataset.removeFilterKey, "actor");
-    assert.ok(primarySlot.querySelector(".dual-vip-remove-badge"));
-    assert.ok(secondarySlot.querySelector(".dual-vip-remove-badge"));
+    assert.equal(primarySlot.dataset.targetRole, "director");
+    assert.equal(primarySlot.dataset.personName, "Martin Scorsese");
+    assert.equal(secondarySlot.dataset.targetRole, "actor");
+    assert.equal(secondarySlot.dataset.personName, "Nicolas Cage");
+    assert.equal(primarySlot.querySelector(".dual-vip-remove-badge"), null);
+    assert.equal(secondarySlot.querySelector(".dual-vip-remove-badge"), null);
 
     primarySlot.closest = (sel) => (sel === ".dual-vip-portrait" ? primarySlot : null);
     secondarySlot.closest = (sel) => (sel === ".dual-vip-portrait" ? secondarySlot : null);
@@ -992,8 +994,8 @@ describe("Componente Card (src/js/components/card.ts) - Tests de Caracterizació
       unsub();
     }
     assert.deepEqual(emittedFilters, [
-      { type: "director", value: null },
-      { type: "actor", value: null },
+      { type: "director", value: "Martin Scorsese" },
+      { type: "actor", value: "Nicolas Cage" },
     ]);
   });
 });
