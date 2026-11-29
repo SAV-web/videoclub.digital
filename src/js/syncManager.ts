@@ -6,7 +6,7 @@
 // =================================================================
 
 import { getSupabase } from "./supabaseClient.js";
-import { getCurrentSession, hasStoredAuthSessionOrHash } from "./auth.js";
+import { getCurrentSession, hasStoredAuthSessionOrHash } from "./authSession.js";
 import {
   getPendingSyncEntries,
   markEntriesAsSynced,

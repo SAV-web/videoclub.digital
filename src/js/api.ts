@@ -24,7 +24,7 @@ import {
 import { Movie, ActiveFilters, ApiResponse, PersonDetails, MappedMovie } from "./types.js";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getSupabase } from "./supabaseClient.js";
-import { getCurrentSession, hasStoredAuthSessionOrHash } from "./auth.js";
+import { getCurrentSession, hasStoredAuthSessionOrHash } from "./authSession.js";
 import { saveCachedMovies, getCachedMoviesByIds, getCachedMoviesCount, getAllLocalEntries, mergeRemoteEntries } from "./localStore.js";
 import { scheduleSync } from "./syncManager.js";
 
@@ -582,6 +582,11 @@ export function fetchMovies(
     });
   }
 
+  if (signal?.aborted) {
+    return Promise.resolve({ aborted: true, items: [], total: -1 });
+  }
+
+  let settled = false;
   let promise!: Promise<ApiResponse>;
   promise = (async () => {
 
@@ -742,11 +747,14 @@ export function fetchMovies(
       if (isAbortError(error, signal)) return { aborted: true, items: [], total: -1 };
       throw toAppError(error, ERROR_CODES.UNKNOWN);
     } finally {
+      settled = true;
       if (inFlightRequests.get(queryKey) === promise) inFlightRequests.delete(queryKey);
     }
   })();
 
-  inFlightRequests.set(queryKey, promise);
+  if (!settled) {
+    inFlightRequests.set(queryKey, promise);
+  }
   return promise;
 }
 

@@ -13,16 +13,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { createClient } from "@supabase/supabase-js";
-
-// Cargar variables de entorno si existe .env local
-try {
-  if (typeof process.loadEnvFile === "function") {
-    process.loadEnvFile();
-  }
-} catch {
-  // Ignorar si no existe
-}
+import { createSupabaseAnonScriptClient, queryWithRetry } from "./helpers/supabase-script.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -30,43 +21,15 @@ const projectRoot = path.resolve(__dirname, "../");
 const targetFile = path.resolve(projectRoot, "src/shared/vip-manifest.js");
 const workerReexportFile = path.resolve(projectRoot, "cloudflare/seo/vip-manifest.js");
 
-const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
-const supabaseAnonKey = process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY;
-
-if (!supabaseUrl || !supabaseAnonKey) {
-  throw new Error("Missing SUPABASE_URL or SUPABASE_ANON_KEY environment variable. Ensure .env exists or variables are set.");
-}
-
 // Patrón canónico estricto de slug URL-safe:
 // Alfanumérico minúscula ASCII separado por guiones simples, sin guiones en extremos ni duplicados
 const VALID_SLUG_REGEX = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 const PAGE_SIZE = 1000;
 
-async function queryWithRetry(queryFn, description, maxRetries = 4, baseDelayMs = 1500) {
-  let attempt = 0;
-  while (attempt < maxRetries) {
-    try {
-      const result = await queryFn();
-      if (result.error) {
-        throw result.error;
-      }
-      return result;
-    } catch (err) {
-      attempt++;
-      if (attempt >= maxRetries) {
-        throw new Error(`[vip-manifest] Falló ${description} tras ${maxRetries} intentos: ${err.message || err}`);
-      }
-      const delay = Math.round(baseDelayMs * Math.pow(2, attempt - 1) + Math.random() * 500);
-      console.warn(`[WARN] ${description} falló (${err.message || err}). Reintentando en ${delay}ms (intento ${attempt + 1}/${maxRetries})...`);
-      await new Promise((r) => setTimeout(r, delay));
-    }
-  }
-}
-
 async function generateVipManifest() {
   console.log("Iniciando generación de manifiesto de personas VIP (vip = 1)...");
-  const supabase = createClient(supabaseUrl, supabaseAnonKey);
+  const supabase = createSupabaseAnonScriptClient();
 
   const slugs = new Set();
   let from = 0;
@@ -81,7 +44,8 @@ async function generateVipManifest() {
           .neq("vip", 0)
           .not("slug", "is", null)
           .range(from, to),
-      `consulta personas VIP en rango [${from}-${to}]`
+      `consulta personas VIP en rango [${from}-${to}]`,
+      { label: "vip-manifest" }
     );
 
     if (!data || data.length === 0) {

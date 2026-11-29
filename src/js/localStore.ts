@@ -218,6 +218,26 @@ export async function saveLocalEntry(
   return saveLocalEntryWithMovie(movieId, partialData, null, customTimestamp);
 }
 
+async function getAllUserEntryRows(db?: IDBDatabase): Promise<LocalUserEntry[]> {
+  const database = db ?? (await openLocalDB());
+  return new Promise<LocalUserEntry[]>((resolve, reject) => {
+    const tx = database.transaction(STORE_USER_ENTRIES, "readonly");
+    const store = tx.objectStore(STORE_USER_ENTRIES);
+    const req = store.getAll();
+    req.onsuccess = () => resolve(req.result || []);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function getUserEntriesMap(db?: IDBDatabase): Promise<Map<number, LocalUserEntry>> {
+  const rows = await getAllUserEntryRows(db);
+  const localMap = new Map<number, LocalUserEntry>();
+  for (const item of rows) {
+    localMap.set(item.movieId, item);
+  }
+  return localMap;
+}
+
 /**
  * Guarda en lote un conjunto de entradas de usuario importadas en una única transacción de IndexedDB.
  * Cada entrada se marca con estado 'dirty' (o 'deleted' si no tiene valoración ni watchlist),
@@ -228,18 +248,7 @@ export async function saveLocalEntriesBatch(
   customTimestamp?: number
 ): Promise<{ importedCount: number; mergedMap: Record<string, UserMovieEntry> }> {
   const db = await openLocalDB();
-  const allCurrent = await new Promise<LocalUserEntry[]>((resolve, reject) => {
-    const tx = db.transaction(STORE_USER_ENTRIES, "readonly");
-    const store = tx.objectStore(STORE_USER_ENTRIES);
-    const req = store.getAll();
-    req.onsuccess = () => resolve(req.result || []);
-    req.onerror = () => reject(req.error);
-  });
-
-  const localMap = new Map<number, LocalUserEntry>();
-  for (const item of allCurrent) {
-    localMap.set(item.movieId, item);
-  }
+  const localMap = await getUserEntriesMap(db);
 
   const now = customTimestamp || Date.now();
   const updatesToPut: LocalUserEntry[] = [];
@@ -320,29 +329,19 @@ export async function saveLocalEntriesBatch(
  */
 export async function getAllLocalEntries(): Promise<Record<string, UserMovieEntry>> {
   try {
-    const db = await openLocalDB();
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction(STORE_USER_ENTRIES, "readonly");
-      const store = tx.objectStore(STORE_USER_ENTRIES);
-      const req = store.getAll();
+    const rows = await getAllUserEntryRows();
+    const result: Record<string, UserMovieEntry> = {};
 
-      req.onsuccess = () => {
-        const rows: LocalUserEntry[] = req.result || [];
-        const result: Record<string, UserMovieEntry> = {};
-
-        for (const row of rows) {
-          if (row.syncStatus !== "deleted") {
-            result[String(row.movieId)] = {
-              rating: row.rating,
-              onWatchlist: row.onWatchlist,
-              note: row.note || null
-            };
-          }
-        }
-        resolve(result);
-      };
-      req.onerror = () => reject(req.error);
-    });
+    for (const row of rows) {
+      if (row.syncStatus !== "deleted") {
+        result[String(row.movieId)] = {
+          rating: row.rating,
+          onWatchlist: row.onWatchlist,
+          note: row.note || null
+        };
+      }
+    }
+    return result;
   } catch {
     return {};
   }
@@ -353,19 +352,8 @@ export async function getAllLocalEntries(): Promise<Record<string, UserMovieEntr
  */
 export async function getPendingSyncEntries(): Promise<LocalUserEntry[]> {
   try {
-    const db = await openLocalDB();
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction(STORE_USER_ENTRIES, "readonly");
-      const store = tx.objectStore(STORE_USER_ENTRIES);
-      const req = store.getAll();
-
-      req.onsuccess = () => {
-        const rows: LocalUserEntry[] = req.result || [];
-        const pending = rows.filter(r => r.syncStatus === "dirty" || r.syncStatus === "deleted");
-        resolve(pending);
-      };
-      req.onerror = () => reject(req.error);
-    });
+    const rows = await getAllUserEntryRows();
+    return rows.filter(r => r.syncStatus === "dirty" || r.syncStatus === "deleted");
   } catch {
     return [];
   }
@@ -435,18 +423,7 @@ export async function mergeRemoteEntries(
   }>
 ): Promise<{ mergedMap: Record<string, UserMovieEntry>; hasLocalChangesToUpload: boolean }> {
   const db = await openLocalDB();
-  const allCurrent = await new Promise<LocalUserEntry[]>((resolve, reject) => {
-    const tx = db.transaction(STORE_USER_ENTRIES, "readonly");
-    const store = tx.objectStore(STORE_USER_ENTRIES);
-    const req = store.getAll();
-    req.onsuccess = () => resolve(req.result || []);
-    req.onerror = () => reject(req.error);
-  });
-
-  const localMap = new Map<number, LocalUserEntry>();
-  for (const item of allCurrent) {
-    localMap.set(item.movieId, item);
-  }
+  const localMap = await getUserEntriesMap(db);
 
   let hasLocalChangesToUpload = false;
   const updatesToApply: LocalUserEntry[] = [];
@@ -496,7 +473,7 @@ export async function mergeRemoteEntries(
   }
 
   // Comprobar si hay entradas locales que no existen en el servidor y deben subirse
-  for (const local of allCurrent) {
+  for (const local of localMap.values()) {
     if (local.syncStatus === "dirty" || local.syncStatus === "deleted") {
       hasLocalChangesToUpload = true;
       break;

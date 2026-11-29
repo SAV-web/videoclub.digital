@@ -276,10 +276,6 @@ export function loadVipSlugs(): Promise<Set<string>> {
   return vipSlugsPromise;
 }
 
-export function getLoadedVipSlugs(): Set<string> | null {
-  return vipSlugsCache;
-}
-
 /**
  * Comprueba si un nombre o slug corresponde a una persona VIP registrada en el manifiesto.
  */

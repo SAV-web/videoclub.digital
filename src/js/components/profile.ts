@@ -8,8 +8,9 @@ import "../../css/components/profile.css";
 // =================================================================
 
 import { getSupabase } from "../supabaseClient.js";
-import { getCurrentSession, signOutCurrentUser, updatePassword, evaluatePasswordStrength } from "../auth.js";
-import { getAllUserMovieData, clearUserMovieData, setUserMovieData, appEvents } from "../state.js";
+import { getCurrentSession, signOutCurrentUser, updatePassword } from "../authSession.js";
+import { evaluatePasswordStrength } from "../passwordStrength.js";
+import { getAllUserMovieData, clearUserMovieData, appEvents } from "../state.js";
 import {
   openAccessibleModal,
   closeAccessibleModal,

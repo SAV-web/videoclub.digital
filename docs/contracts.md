@@ -113,12 +113,12 @@ interface ApiResponse {
 ```
 
 ### Reglas Invariantes
-1. **Desacoplamiento de Conteo (Pintar Primero → Contar Después):**
-   La carga inicial de catálogo se ejecuta con `get_count = false`. La API entrega inmediatamente las películas de la primera página con `total = -1`. La interfaz retira `.is-fetching` y `aria-busy` devolviendo el control al usuario de inmediato, mientras una segunda solicitud no bloqueante calcula y actualiza el total atómicamente (`applyResolvedTotal`).
+1. **Desacoplamiento de Conteo (Pintar Primero → Contar Después) y Deduplicación In-Flight:**
+   La carga inicial de catálogo se ejecuta con `get_count = false`. La API entrega inmediatamente las películas de la primera página con `total = -1`. La interfaz retira `.is-fetching` y `aria-busy` devolviendo el control al usuario de inmediato, mientras una segunda solicitud no bloqueante calcula y actualiza el total atómicamente (`applyResolvedTotal`). En paralelo, `fetchMovies` reutiliza `inFlightRequests` por clave canónica y protege esa cola evitando registrar promesas liquidadas síncronamente o con `AbortSignal` ya cancelado.
 2. **Fast-Path de Portada Limpia (~2 ms):**
    Cuando el catálogo se consulta sin filtros ni búsquedas en orden de relevancia, la función SQL ejecuta un atajo mediante *Index-Only Scan*, devolviendo el total global (`SELECT count(*) FROM public.movies`) en ~2 ms sin escanear los ~15.000 títulos (14.500+ activos).
 3. **Carga Diferida del SDK de Supabase (Lazy Auth) y Presupuesto de Bundle:**
-   Visitantes anónimos interactúan con el catálogo mediante el endpoint HTTP nativo `/api/rpc/search_movies_offset`. El SDK pesado de Supabase (`@supabase/supabase-js`), al igual que las modales de autenticación y perfil, se descarga e inicializa bajo demanda, manteniendo el bundle crítico inicial de la SPA por debajo de **45 KB gzipped**.
+   Visitantes anónimos interactúan con el catálogo mediante el endpoint HTTP nativo `/api/rpc/search_movies_offset`. El SDK pesado de Supabase (`@supabase/supabase-js`), las modales y lógica UI de autenticación (`auth.ts` + `templates/authModal.ts`, desacoplados del acceso mínimo a token/sesión en `authSession.ts` y del evaluador NIST en `passwordStrength.ts`) y el perfil se descargan bajo demanda. El **bundle crítico JS inicial** (suma de `<script type="module">` y `<link rel="modulepreload">` declarados en `dist/index.html`) se mantiene por debajo de **60 KB gzipped** y queda vigilado automáticamente al final de `npm run build` mediante `scripts/check-spa-budget.mjs`.
 
 ---
 
@@ -201,7 +201,7 @@ La modal de detalle cinemático (`src/js/components/modal/`) implementa una expe
    - **Escritorio:** No se invoca `pushState` al abrir modales, evitando entradas muertas en la pila de historial y garantizando que la flecha de **"Adelante"** del navegador no se active innecesariamente tras cerrarlas.
 6. **Cruce VIP en Ficha Técnica (`+`) y Controles Táctiles en Móvil:**
    - **Escritorio:** Los enlaces de director y reparto en vista rápida muestran su botón flotante `+` al pasar el cursor y desplazan inline la coma adyacente (`left: 15px`) pegada al `+`, impidiendo tanto mover al siguiente actor como generar comas huérfanas al inicio de línea (`.modal-person-tail`).
-   - **Móvil / Táctil (`hover: none` y `pointer: coarse`):** Para evitar saturación de botones junto a todo el reparto, los `+` individuales de los actores permanecen colapsados por defecto; cuando existe al menos un actor VIP combinable, se inserta un único control `+` entre `"Reparto."` y el primer actor (`.modal-cast-combine-toggle`) que alterna a `-` y despliega los `+` del reparto bajo demanda.
+   - **Móvil / Táctil (`hover: none` y `pointer: coarse`):** Para evitar saturación de botones junto a todo el reparto, los `+` individuales de los actores permanecen colapsados por defecto; cuando existe al menos un actor VIP combinable, se inserta un único control `+` entre `"Reparto."` y el primer actor (`.modal-cast-combine-toggle`) que alterna a `-` y despliega los `+` del reparto bajo demanda. Además, los `+` visibles en táctil (director y reparto expandido) reservan `padding-right: 21px` dentro del propio enlace (`.modal-person-item:has(.modal-person-combine-btn) > a`) y se anclan en `position: absolute` sobre `.modal-person-anchor` (`\2060` en `::before`), permitiendo partir nombres largos entre palabras sin dejar nunca un `+` huérfano al inicio de línea.
 
 ---
 

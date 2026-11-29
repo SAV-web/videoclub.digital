@@ -165,70 +165,452 @@ const RESERVED_EXACT = new Set([
   "/robots.txt"
 ]);
 
+const isMarkdownAcceptHeader = (acceptHeader) =>
+  acceptHeader.includes("text/markdown") ||
+  (acceptHeader.includes("text/plain") && !acceptHeader.includes("text/html"));
+
+function createSupabaseHeaders(supabaseAnonKey, includeJsonBody = false) {
+  const headers = {
+    apikey: supabaseAnonKey,
+    Authorization: `Bearer ${supabaseAnonKey}`,
+    Accept: "application/json",
+  };
+  if (includeJsonBody) {
+    headers["Content-Type"] = "application/json";
+  }
+  return headers;
+}
+
+async function handleInternalPurge(request, url, purgeSecret) {
+  if (!purgeSecret) {
+    return new Response(JSON.stringify({ error: "Server misconfigured: PURGE_SECRET not configured" }), {
+      status: 500,
+      headers: { "Content-Type": "application/json" }
+    });
+  }
+  if (request.headers.get("Authorization") !== `Bearer ${purgeSecret}`) {
+    return new Response(JSON.stringify({ error: "Unauthorized" }), {
+      status: 401,
+      headers: { "Content-Type": "application/json" }
+    });
+  }
+
+  const body = await request.json().catch(() => ({}));
+  const slugs = Array.isArray(body.slugs) ? body.slugs : [];
+  const cache = caches.default;
+  let purgedCount = 0;
+
+  for (const slug of slugs) {
+    const cachePaths = [
+      `/titulo/${slug}/`,
+      `/titulo/${slug}`,
+      `/_edge_cache/md/titulo/${slug}`,
+      `/${slug}/`,
+      `/${slug}`,
+      `/_edge_cache/md/vip/${slug}`,
+      `/genero/${slug}/`,
+      `/_edge_cache/md/taxonomy/genero/${slug}`,
+      `/pais/${slug}/`,
+      `/_edge_cache/md/taxonomy/pais/${slug}`,
+      `/estudio/${slug}/`,
+      `/_edge_cache/md/taxonomy/estudio/${slug}`,
+      `/seleccion/${slug}/`,
+      `/_edge_cache/md/taxonomy/seleccion/${slug}`,
+    ];
+    const results = await Promise.all(
+      cachePaths.map((p) => cache.delete(new URL(p, url.origin).toString()))
+    );
+    if (results.some(Boolean)) purgedCount++;
+  }
+
+  return new Response(JSON.stringify({ success: true, purged: purgedCount, totalRequested: slugs.length }), {
+    status: 200,
+    headers: { "Content-Type": "application/json" }
+  });
+}
+
+async function handleRpcCatalogProxy(request, url, { supabaseUrl, supabaseAnonKey }, ctx) {
+  if (request.method === "OPTIONS") {
+    return new Response(null, {
+      status: 204,
+      headers: {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, apikey, Authorization, x-client-info",
+        "Access-Control-Max-Age": "86400"
+      }
+    });
+  }
+
+  if (request.method !== "POST") {
+    return new Response(JSON.stringify({ error: "Method not allowed" }), {
+      status: 405,
+      headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" }
+    });
+  }
+
+  if (!supabaseUrl || !supabaseAnonKey) {
+    return new Response(JSON.stringify({ error: "Missing Supabase configuration in worker environment" }), {
+      status: 500,
+      headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" }
+    });
+  }
+
+  const rpcEndpoint = `${supabaseUrl}/rest/v1/rpc/search_movies_offset`;
+  const authHeader = request.headers.get("Authorization");
+  const isUserAuth = Boolean(authHeader && authHeader !== `Bearer ${supabaseAnonKey}`);
+
+  // Peticiones autenticadas de usuario (JWT privado): bypass directo sin cachear
+  if (isUserAuth) {
+    const upstream = await fetch(rpcEndpoint, {
+      method: "POST",
+      headers: request.headers,
+      body: request.body
+    });
+    const passHeaders = new Headers(upstream.headers);
+    passHeaders.set("Access-Control-Allow-Origin", "*");
+    passHeaders.set("Cache-Control", "no-store, private");
+    return new Response(upstream.body, { status: upstream.status, headers: passHeaders });
+  }
+
+  // Catálogo público anónimo: Edge Cache perimetral (TTL 6h + SWR 24h)
+  const bodyText = await request.text();
+  let rpcParams = {};
+  try {
+    rpcParams = bodyText ? JSON.parse(bodyText) : {};
+  } catch (_) {}
+
+  const cache = caches.default;
+  const cacheKeyUrl = new URL("/_edge_cache/rpc/search_movies_offset", url.origin);
+  cacheKeyUrl.searchParams.set("d", MADRID_DATE_FORMATTER.format(new Date()));
+  cacheKeyUrl.searchParams.set("q", canonicalizeRpcParams(rpcParams));
+  const cacheKey = new Request(cacheKeyUrl.toString(), { method: "GET" });
+
+  const cached = await cache.match(cacheKey);
+  if (cached) {
+    const hitHeaders = new Headers(cached.headers);
+    hitHeaders.set("X-Edge-Cache", "HIT");
+    hitHeaders.set("Access-Control-Allow-Origin", "*");
+    return new Response(cached.body, {
+      status: cached.status,
+      statusText: cached.statusText,
+      headers: hitHeaders
+    });
+  }
+
+  const upstream = await fetch(rpcEndpoint, {
+    method: "POST",
+    headers: createSupabaseHeaders(supabaseAnonKey, true),
+    body: JSON.stringify(rpcParams)
+  });
+
+  if (upstream.ok) {
+    const upstreamBody = await upstream.text();
+    const responseToClient = new Response(upstreamBody, {
+      status: 200,
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "public, max-age=0, s-maxage=21600, stale-while-revalidate=86400",
+        "X-Edge-Cache": "MISS",
+        "Access-Control-Allow-Origin": "*"
+      }
+    });
+    ctx?.waitUntil?.(cache.put(cacheKey, responseToClient.clone()));
+    return responseToClient;
+  }
+
+  const errHeaders = new Headers(upstream.headers);
+  errHeaders.set("Access-Control-Allow-Origin", "*");
+  errHeaders.set("Cache-Control", "no-store, no-cache");
+  return new Response(upstream.body, { status: upstream.status, headers: errHeaders });
+}
+
+async function prepareSeoCacheLookup({
+  request,
+  url,
+  acceptHeader,
+  htmlPath,
+  mdCachePath,
+  supabaseUrl,
+  supabaseAnonKey,
+  missingConfigMessage,
+}) {
+  const cache = caches.default;
+  const isMarkdownRequest = isMarkdownAcceptHeader(acceptHeader);
+  const cacheKeyUrl = new URL(isMarkdownRequest ? mdCachePath : htmlPath, url.origin);
+  const canonicalKey = new Request(cacheKeyUrl.toString(), request);
+
+  const cached = await cache.match(canonicalKey);
+  if (cached) {
+    return { response: cached };
+  }
+
+  if (!supabaseUrl || !supabaseAnonKey) {
+    return { response: createErrorResponse(500, missingConfigMessage, url.origin) };
+  }
+
+  return { cache, canonicalKey, isMarkdownRequest };
+}
+
+async function handleMovieSsr(request, url, acceptHeader, { supabaseUrl, supabaseAnonKey }, ctx) {
+  const slug = url.pathname.replace(/^\/titulo\//i, "").replace(/\/$/, "").trim().toLowerCase();
+  if (!slug) return null;
+
+  const cacheState = await prepareSeoCacheLookup({
+    request,
+    url,
+    acceptHeader,
+    htmlPath: `/titulo/${slug}/`,
+    mdCachePath: `/_edge_cache/md/titulo/${slug}`,
+    supabaseUrl,
+    supabaseAnonKey,
+    missingConfigMessage: "Error de configuración: Faltan credenciales de Supabase en el entorno del Worker",
+  });
+  if (cacheState.response) return cacheState.response;
+
+  const { cache, canonicalKey, isMarkdownRequest } = cacheState;
+  const queryUrl = `${supabaseUrl}/rest/v1/movies?slug=eq.${encodeURIComponent(slug)}&select=${MOVIE_PROJECTION}&limit=1`;
+
+  try {
+    const apiResponse = await fetch(queryUrl, { headers: createSupabaseHeaders(supabaseAnonKey) });
+    if (!apiResponse.ok) {
+      return createErrorResponse(apiResponse.status >= 500 ? 502 : apiResponse.status, "Error al conectar con la base de datos", url.origin);
+    }
+
+    const rows = await apiResponse.json();
+    if (!Array.isArray(rows) || rows.length === 0) {
+      return createErrorResponse(404, "Título no encontrado en el catálogo", url.origin);
+    }
+
+    const movie = rows[0];
+    if (isMarkdownRequest) {
+      const md = renderMovieMarkdown(movie, url.origin);
+      return createCachedMarkdownResponse(md, `${url.origin}/titulo/${slug}/`, canonicalKey, cache, ctx);
+    }
+
+    const html = renderMovieHtml(movie, { siteOrigin: url.origin, baseUrl: "/" });
+    return createCachedHtmlResponse(html, canonicalKey, cache, ctx);
+  } catch (_) {
+    return createErrorResponse(500, "Error interno del servidor al procesar el título", url.origin);
+  }
+}
+
+async function handleTaxonomySsr(request, url, acceptHeader, { supabaseUrl, supabaseAnonKey, storageUrl }, ctx) {
+  const parts = url.pathname.toLowerCase().split("/").filter(Boolean);
+  if (parts.length !== 2) {
+    return createErrorResponse(404, "Ruta de categoría no válida", url.origin);
+  }
+
+  const [prefix, slug] = parts;
+  const taxInfo = resolveTaxonomy(slug, prefix);
+  if (!taxInfo) {
+    return createErrorResponse(404, "Categoría no reconocida en el catálogo", url.origin);
+  }
+
+  const cacheState = await prepareSeoCacheLookup({
+    request,
+    url,
+    acceptHeader,
+    htmlPath: taxInfo.canonicalPath,
+    mdCachePath: `/_edge_cache/md/taxonomy/${prefix}/${slug}`,
+    supabaseUrl,
+    supabaseAnonKey,
+    missingConfigMessage: "Error de configuración: Faltan credenciales de Supabase en el entorno del Worker",
+  });
+  if (cacheState.response) return cacheState.response;
+
+  const { cache, canonicalKey, isMarkdownRequest } = cacheState;
+  const rpcUrl = `${supabaseUrl}/rest/v1/rpc/search_movies_offset`;
+
+  try {
+    const apiResponse = await fetch(rpcUrl, {
+      method: "POST",
+      headers: createSupabaseHeaders(supabaseAnonKey, true),
+      body: JSON.stringify(taxInfo.rpcParams)
+    });
+
+    if (!apiResponse.ok) {
+      return createErrorResponse(apiResponse.status >= 500 ? 502 : apiResponse.status, "Error al consultar la categoría", url.origin);
+    }
+
+    const data = await apiResponse.json();
+    const items = Array.isArray(data?.items) ? data.items : (Array.isArray(data) ? data : []);
+    if (items.length === 0) {
+      return createErrorResponse(404, "No se encontraron títulos en esta categoría", url.origin);
+    }
+
+    if (isMarkdownRequest) {
+      const md = renderTaxonomyMarkdown(taxInfo, items, url.origin);
+      return createCachedMarkdownResponse(md, `${url.origin}${taxInfo.canonicalPath}`, canonicalKey, cache, ctx);
+    }
+
+    const html = renderTaxonomyHtml(taxInfo, items, { siteOrigin: url.origin, storageUrl });
+    return createCachedHtmlResponse(html, canonicalKey, cache, ctx);
+  } catch (_) {
+    return createErrorResponse(500, "Error interno del servidor al procesar la categoría", url.origin);
+  }
+}
+
+async function fetchPersonFilmography(supabaseUrl, supabaseAnonKey, personName, roleName) {
+  const rpcParams = {
+    [roleName === "director" ? "director_name" : "actor_name"]: personName,
+    sort_field: "fa_votes",
+    sort_direction: "desc",
+    page_limit: SHARED_CONFIG.ITEMS_PER_PAGE,
+    get_count: true
+  };
+  try {
+    const res = await fetch(`${supabaseUrl}/rest/v1/rpc/search_movies_offset`, {
+      method: "POST",
+      headers: createSupabaseHeaders(supabaseAnonKey, true),
+      body: JSON.stringify(rpcParams)
+    });
+    if (res && res.ok) {
+      const data = await res.json().catch(() => ({}));
+      return Array.isArray(data?.items) ? data.items : (Array.isArray(data) ? data : []);
+    }
+  } catch (_) {}
+  return [];
+}
+
+async function handleVipPersonSsr(request, url, acceptHeader, { supabaseUrl, supabaseAnonKey, storageUrl }, ctx) {
+  const segments = url.pathname.replace(/^\/+|\/+$/g, "").split("/").filter(Boolean);
+  if (segments.length !== 1) return null;
+
+  const slug = segments[0].toLowerCase();
+  if (!VIP_SLUGS.has(slug)) return null;
+
+  const hasUppercase = /[A-Z]/.test(url.pathname);
+  const missingSlash = !url.pathname.endsWith("/");
+  const hasQuery = Boolean(url.search);
+  if (hasUppercase || missingSlash || hasQuery) {
+    return Response.redirect(new URL(`/${slug}/`, url.origin).toString(), 301);
+  }
+
+  const cacheState = await prepareSeoCacheLookup({
+    request,
+    url,
+    acceptHeader,
+    htmlPath: `/${slug}/`,
+    mdCachePath: `/_edge_cache/md/vip/${slug}`,
+    supabaseUrl,
+    supabaseAnonKey,
+    missingConfigMessage: "Error de configuración: Faltan credenciales de Supabase en el entorno del Worker",
+  });
+  if (cacheState.response) return cacheState.response;
+
+  const { cache, canonicalKey, isMarkdownRequest } = cacheState;
+  const selectFields = "id,name,slug,type,vip,birthday,deathday,place_of_birth,biography,titulo_bio,thumbhash_st,countries(id,code,name)";
+  const personQueryUrl = `${supabaseUrl}/rest/v1/people?slug=eq.${encodeURIComponent(slug)}&vip=neq.0&select=${selectFields}&limit=1`;
+
+  try {
+    const personRes = await fetch(personQueryUrl, { headers: createSupabaseHeaders(supabaseAnonKey) });
+    if (!personRes.ok) {
+      return createErrorResponse(personRes.status >= 500 ? 502 : personRes.status, "Error al consultar la ficha de persona", url.origin);
+    }
+
+    const persons = await personRes.json();
+    const person = Array.isArray(persons) && persons.length > 0 ? persons[0] : null;
+    if (!person) {
+      return createErrorResponse(404, "Persona VIP no encontrada en el catálogo", url.origin);
+    }
+
+    const defaultRole = (person.type === "D" || person.type === "DA") ? "director" : "actor";
+    const hasBothRoles = person.type === "AD" || person.type === "DA";
+    const filmographies = { director: [], actor: [] };
+
+    if (hasBothRoles) {
+      [filmographies.director, filmographies.actor] = await Promise.all([
+        fetchPersonFilmography(supabaseUrl, supabaseAnonKey, person.name, "director"),
+        fetchPersonFilmography(supabaseUrl, supabaseAnonKey, person.name, "actor")
+      ]);
+    } else {
+      filmographies[defaultRole] = await fetchPersonFilmography(supabaseUrl, supabaseAnonKey, person.name, defaultRole);
+    }
+
+    if (isMarkdownRequest) {
+      const md = renderPersonMarkdown(person, { filmographies }, url.origin);
+      return createCachedMarkdownResponse(md, `${url.origin}/${slug}/`, canonicalKey, cache, ctx);
+    }
+
+    const html = renderPersonHtml(person, {
+      activeRole: defaultRole,
+      hasBothRoles,
+      filmographies,
+      siteOrigin: url.origin,
+      baseUrl: "/",
+      storageUrl
+    });
+    return createCachedHtmlResponse(html, canonicalKey, cache, ctx);
+  } catch (_) {
+    return createErrorResponse(500, "Error interno del servidor al procesar la persona VIP", url.origin);
+  }
+}
+
+async function handleRootMarkdownNegotiation(request, url, env) {
+  const assetFetcher = env?.ASSETS || { fetch: globalThis.fetch };
+  try {
+    const llmsRequest = new Request(new URL("/llms.txt", url.origin).toString(), request);
+    const llmsResponse = await assetFetcher.fetch(llmsRequest);
+    if (llmsResponse && (llmsResponse.ok || llmsResponse.status === 200)) {
+      const bodyText = await llmsResponse.text();
+      const headers = new Headers(llmsResponse.headers);
+      headers.set("Content-Type", "text/markdown; charset=utf-8");
+      headers.set("Cache-Control", "public, max-age=3600");
+      headers.set("Vary", "Accept");
+      headers.set("x-markdown-tokens", String(Math.ceil(bodyText.length / 4)));
+      applySecurityHeaders(headers);
+      return new Response(bodyText, { status: 200, headers });
+    }
+  } catch (_) {}
+  return null;
+}
+
+async function handleStaticAsset(request, url, env) {
+  const assetFetcher = env?.ASSETS || { fetch: globalThis.fetch };
+  const response = await assetFetcher.fetch(request);
+  const headers = new Headers(response.headers);
+
+  if (url.pathname.startsWith("/assets/") || url.pathname.startsWith("/seo-card")) {
+    headers.set("Cache-Control", "public, max-age=31536000, immutable");
+    headers.set("X-Content-Type-Options", "nosniff");
+  } else if (url.pathname === "/llms.txt" || url.pathname === "/llms-full.txt") {
+    headers.set("Content-Type", "text/markdown; charset=utf-8");
+    headers.set("Cache-Control", "public, max-age=3600");
+    headers.set("Vary", "Accept");
+    try {
+      const text = await response.clone().text();
+      if (text) {
+        headers.set("x-markdown-tokens", String(Math.ceil(text.length / 4)));
+      }
+    } catch (_) {}
+    applySecurityHeaders(headers);
+  } else if (headers.get("Content-Type")?.includes("text/html") || !url.pathname.includes(".")) {
+    headers.set("Cache-Control", "public, max-age=0, must-revalidate");
+    headers.set("Link", '</llms.txt>; rel="alternate"; type="text/markdown"');
+    headers.set("Vary", "Accept");
+    applySecurityHeaders(headers);
+  }
+
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const acceptHeader = request.headers.get("Accept") || "";
-    const { supabaseUrl, supabaseAnonKey, storageUrl, purgeSecret } = resolveEnvironment(env);
+    const envCfg = resolveEnvironment(env);
+    const lowerPath = url.pathname.toLowerCase();
+    const hasFileExtension = url.pathname.includes(".") && !url.pathname.endsWith("/");
 
-    // 1. ENDPOINT DE INVALIDACIÓN SELECTIVA DE CACHÉ (POST /internal/purge)
+    // 1. Endpoints internos y memoria Edge
     if (url.pathname === "/internal/purge" && request.method === "POST") {
-      if (!purgeSecret) {
-        return new Response(JSON.stringify({ error: "Server misconfigured: PURGE_SECRET not configured" }), {
-          status: 500,
-          headers: { "Content-Type": "application/json" }
-        });
-      }
-      const authHeader = request.headers.get("Authorization");
-      if (authHeader !== `Bearer ${purgeSecret}`) {
-        return new Response(JSON.stringify({ error: "Unauthorized" }), {
-          status: 401,
-          headers: { "Content-Type": "application/json" }
-        });
-      }
-      const body = await request.json().catch(() => ({}));
-      const slugs = Array.isArray(body.slugs) ? body.slugs : [];
-      const cache = caches.default;
-      let purgedCount = 0;
-      for (const slug of slugs) {
-        const canonicalMovie = new URL(`/titulo/${slug}/`, url.origin).toString();
-        const nonSlashMovie = new URL(`/titulo/${slug}`, url.origin).toString();
-        const mdMovie = new URL(`/_edge_cache/md/titulo/${slug}`, url.origin).toString();
-        const canonicalPerson = new URL(`/${slug}/`, url.origin).toString();
-        const nonSlashPerson = new URL(`/${slug}`, url.origin).toString();
-        const mdPerson = new URL(`/_edge_cache/md/vip/${slug}`, url.origin).toString();
-        const canonicalGenre = new URL(`/genero/${slug}/`, url.origin).toString();
-        const mdGenre = new URL(`/_edge_cache/md/taxonomy/genero/${slug}`, url.origin).toString();
-        const canonicalCountry = new URL(`/pais/${slug}/`, url.origin).toString();
-        const mdCountry = new URL(`/_edge_cache/md/taxonomy/pais/${slug}`, url.origin).toString();
-        const canonicalStudio = new URL(`/estudio/${slug}/`, url.origin).toString();
-        const mdStudio = new URL(`/_edge_cache/md/taxonomy/estudio/${slug}`, url.origin).toString();
-        const canonicalSel = new URL(`/seleccion/${slug}/`, url.origin).toString();
-        const mdSel = new URL(`/_edge_cache/md/taxonomy/seleccion/${slug}`, url.origin).toString();
-
-        const p1 = await cache.delete(canonicalMovie);
-        const p2 = await cache.delete(nonSlashMovie);
-        const p3 = await cache.delete(mdMovie);
-        const p4 = await cache.delete(canonicalPerson);
-        const p5 = await cache.delete(nonSlashPerson);
-        const p6 = await cache.delete(mdPerson);
-        const p7 = await cache.delete(canonicalGenre);
-        const p8 = await cache.delete(mdGenre);
-        const p9 = await cache.delete(canonicalCountry);
-        const p10 = await cache.delete(mdCountry);
-        const p11 = await cache.delete(canonicalStudio);
-        const p12 = await cache.delete(mdStudio);
-        const p13 = await cache.delete(canonicalSel);
-        const p14 = await cache.delete(mdSel);
-        if (p1 || p2 || p3 || p4 || p5 || p6 || p7 || p8 || p9 || p10 || p11 || p12 || p13 || p14) purgedCount++;
-      }
-      return new Response(JSON.stringify({ success: true, purged: purgedCount, totalRequested: slugs.length }), {
-        status: 200,
-        headers: { "Content-Type": "application/json" }
-      });
+      return handleInternalPurge(request, url, envCfg.purgeSecret);
     }
-
-    // 1.B SERVIR HOJA DE ESTILOS SEO DIRECTAMENTE DESDE EDGE MEMORY (0ms Origin roundtrip)
     if (url.pathname.startsWith("/seo-card") && url.pathname.endsWith(".css")) {
       return new Response(SEO_CARD_CSS, {
         status: 200,
@@ -239,16 +621,8 @@ export default {
         }
       });
     }
-
-    // 1.C SERVIR SITEMAP INDEX A MOTORES DE BÚSQUEDA
     if (url.pathname === "/sitemap-index.xml") {
-      const sitemapIndexXml = `<?xml version="1.0" encoding="UTF-8"?>
-<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <sitemap>
-    <loc>${url.origin}/sitemap.xml</loc>
-  </sitemap>
-</sitemapindex>
-`;
+      const sitemapIndexXml = `<?xml version="1.0" encoding="UTF-8"?>\n<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <sitemap>\n    <loc>${url.origin}/sitemap.xml</loc>\n  </sitemap>\n</sitemapindex>\n`;
       return new Response(sitemapIndexXml, {
         status: 200,
         headers: {
@@ -258,470 +632,57 @@ export default {
       });
     }
 
-    // 1.D EDGE CACHING PARA EL CATÁLOGO RPC (/api/rpc/search_movies_offset)
+    // 2. Proxy RPC con Edge Cache
     if (url.pathname === "/api/rpc/search_movies_offset") {
-      if (request.method === "OPTIONS") {
-        return new Response(null, {
-          status: 204,
-          headers: {
-            "Access-Control-Allow-Origin": "*",
-            "Access-Control-Allow-Methods": "POST, OPTIONS",
-            "Access-Control-Allow-Headers": "Content-Type, apikey, Authorization, x-client-info",
-            "Access-Control-Max-Age": "86400"
-          }
-        });
-      }
-
-      if (request.method === "POST") {
-        if (!supabaseUrl || !supabaseAnonKey) {
-          return new Response(JSON.stringify({ error: "Missing Supabase configuration in worker environment" }), {
-            status: 500,
-            headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" }
-          });
-        }
-
-        const authHeader = request.headers.get("Authorization");
-        const isUserAuth = Boolean(authHeader && authHeader !== `Bearer ${supabaseAnonKey}`);
-
-        // A. Peticiones autenticadas de usuario (JWT privado): Bypass directo sin cachear jamás
-        if (isUserAuth) {
-          const upstream = await fetch(`${supabaseUrl}/rest/v1/rpc/search_movies_offset`, {
-            method: "POST",
-            headers: request.headers,
-            body: request.body
-          });
-          const passHeaders = new Headers(upstream.headers);
-          passHeaders.set("Access-Control-Allow-Origin", "*");
-          passHeaders.set("Cache-Control", "no-store, private");
-          return new Response(upstream.body, { status: upstream.status, headers: passHeaders });
-        }
-
-        // B. Peticiones de catálogo público anónimo: Edge Cache perimetral en PoP local (TTL 21600s / 6h + SWR 86400s)
-        const bodyText = await request.text();
-        let rpcParams = {};
-        try {
-          rpcParams = bodyText ? JSON.parse(bodyText) : {};
-        } catch (_) {}
-
-        const cache = caches.default;
-        const madridDate = MADRID_DATE_FORMATTER.format(new Date());
-        const canonicalKeyParam = canonicalizeRpcParams(rpcParams);
-        const cacheKeyUrl = new URL("/_edge_cache/rpc/search_movies_offset", url.origin);
-        cacheKeyUrl.searchParams.set("d", madridDate);
-        cacheKeyUrl.searchParams.set("q", canonicalKeyParam);
-        const cacheKey = new Request(cacheKeyUrl.toString(), { method: "GET" });
-
-        const cached = await cache.match(cacheKey);
-        if (cached) {
-          const hitHeaders = new Headers(cached.headers);
-          hitHeaders.set("X-Edge-Cache", "HIT");
-          hitHeaders.set("Access-Control-Allow-Origin", "*");
-          return new Response(cached.body, {
-            status: cached.status,
-            statusText: cached.statusText,
-            headers: hitHeaders
-          });
-        }
-
-        // Cache MISS: Consulta upstream a Supabase
-        const targetUrl = `${supabaseUrl}/rest/v1/rpc/search_movies_offset`;
-        const upstream = await fetch(targetUrl, {
-          method: "POST",
-          headers: {
-            "apikey": supabaseAnonKey,
-            "Authorization": `Bearer ${supabaseAnonKey}`,
-            "Content-Type": "application/json",
-            "Accept": "application/json"
-          },
-          body: JSON.stringify(rpcParams)
-        });
-
-        if (upstream.ok) {
-          const upstreamBody = await upstream.text();
-          const responseHeaders = new Headers({
-            "Content-Type": "application/json; charset=utf-8",
-            "Cache-Control": "public, max-age=0, s-maxage=21600, stale-while-revalidate=86400",
-            "X-Edge-Cache": "MISS",
-            "Access-Control-Allow-Origin": "*"
-          });
-          const responseToClient = new Response(upstreamBody, {
-            status: 200,
-            headers: responseHeaders
-          });
-          ctx?.waitUntil?.(cache.put(cacheKey, responseToClient.clone()));
-          return responseToClient;
-        }
-
-        const errHeaders = new Headers(upstream.headers);
-        errHeaders.set("Access-Control-Allow-Origin", "*");
-        errHeaders.set("Cache-Control", "no-store, no-cache");
-        return new Response(upstream.body, { status: upstream.status, headers: errHeaders });
-      }
-
-      return new Response(JSON.stringify({ error: "Method not allowed" }), {
-        status: 405,
-        headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" }
-      });
+      return handleRpcCatalogProxy(request, url, envCfg, ctx);
     }
 
-    // 2. NORMALIZACIÓN CANÓNICA 301 (CASE-INSENSITIVITY, TRAILING SLASH Y ELIMINACIÓN DE QUERY STRING) PARA RUTAS SEO PREFIJADAS
-    const lowerPath = url.pathname.toLowerCase();
-    const hasFileExtension = url.pathname.includes(".") && !url.pathname.endsWith("/");
-    const isPrefixedSeoRoute = 
+    // 3. Normalización canónica 301 para rutas SEO prefijadas
+    const isTaxonomyRoute =
       !hasFileExtension &&
-      (lowerPath.startsWith("/titulo/") ||
-       lowerPath.startsWith("/genero/") ||
-       lowerPath.startsWith("/pais/") ||
-       lowerPath.startsWith("/estudio/") ||
-       lowerPath.startsWith("/seleccion/"));
+      (lowerPath.startsWith("/genero/") ||
+        lowerPath.startsWith("/pais/") ||
+        lowerPath.startsWith("/estudio/") ||
+        lowerPath.startsWith("/seleccion/"));
 
-    if (isPrefixedSeoRoute) {
-      const canonicalPath = lowerPath.replace(/\/+$/, "") + "/";
-      const hasUppercase = /[A-Z]/.test(url.pathname);
-      const missingSlash = !url.pathname.endsWith("/");
-      const hasQuery = Boolean(url.search);
-
-      if (hasUppercase || missingSlash || hasQuery) {
+    if (!hasFileExtension && (lowerPath.startsWith("/titulo/") || isTaxonomyRoute)) {
+      if (/[A-Z]/.test(url.pathname) || !url.pathname.endsWith("/") || Boolean(url.search)) {
+        const canonicalPath = lowerPath.replace(/\/+$/, "") + "/";
         return Response.redirect(new URL(canonicalPath, url.origin).toString(), 301);
       }
     }
 
-    // 3. RENDERER SEO EN EDGE BAJO DEMANDA (/titulo/:slug/)
+    // 4. Renderers SEO/Markdown en Edge (/titulo/, taxonomías y VIPs raíz)
     if (!hasFileExtension && lowerPath.startsWith("/titulo/")) {
-      const slug = url.pathname.replace(/^\/titulo\//i, "").replace(/\/$/, "").trim().toLowerCase();
-      if (slug) {
-        const cache = caches.default;
-        const isMarkdownRequest = acceptHeader.includes("text/markdown") || (acceptHeader.includes("text/plain") && !acceptHeader.includes("text/html"));
-        const cacheKeyUrl = isMarkdownRequest
-          ? new URL(`/_edge_cache/md/titulo/${slug}`, url.origin)
-          : new URL(`/titulo/${slug}/`, url.origin);
-        const canonicalKey = new Request(cacheKeyUrl.toString(), request);
-        
-        // Intento en Edge Cache
-        const cached = await cache.match(canonicalKey);
-        if (cached) {
-          return cached;
-        }
-
-        // Cache MISS: Consulta puntual a Supabase REST con proyección mínima
-        if (!supabaseUrl || !supabaseAnonKey) {
-          return createErrorResponse(500, "Error de configuración: Faltan credenciales de Supabase en el entorno del Worker", url.origin);
-        }
-
-        const queryUrl = `${supabaseUrl}/rest/v1/movies?slug=eq.${encodeURIComponent(slug)}&select=${MOVIE_PROJECTION}&limit=1`;
-        
-        try {
-          const apiResponse = await fetch(queryUrl, {
-            headers: {
-              apikey: supabaseAnonKey,
-              Authorization: `Bearer ${supabaseAnonKey}`,
-              Accept: "application/json"
-            }
-          });
-
-          if (!apiResponse.ok) {
-            return createErrorResponse(apiResponse.status >= 500 ? 502 : apiResponse.status, "Error al conectar con la base de datos", url.origin);
-          }
-
-          const rows = await apiResponse.json();
-          if (!Array.isArray(rows) || rows.length === 0) {
-            return createErrorResponse(404, "Título no encontrado en el catálogo", url.origin);
-          }
-
-          const movie = rows[0];
-
-          // Negociación Markdown para Agentes de IA (Perplexity, SearchGPT, Claude, etc.)
-          if (isMarkdownRequest) {
-            const md = renderMovieMarkdown(movie, url.origin);
-            return createCachedMarkdownResponse(md, `${url.origin}/titulo/${slug}/`, canonicalKey, cache, ctx);
-          }
-
-          const html = renderMovieHtml(movie, { siteOrigin: url.origin, baseUrl: "/" });
-          return createCachedHtmlResponse(html, canonicalKey, cache, ctx);
-        } catch (_) {
-          return createErrorResponse(500, "Error interno del servidor al procesar el título", url.origin);
-        }
-      }
+      const movieRes = await handleMovieSsr(request, url, acceptHeader, envCfg, ctx);
+      if (movieRes) return movieRes;
     }
-
-    // 4. RENDERER SEO EN EDGE PARA TAXONOMÍAS PREFIJADAS (/genero/, /pais/, /estudio/, /seleccion/)
-    const isTaxonomyRoute = 
-      !hasFileExtension &&
-      (lowerPath.startsWith("/genero/") ||
-       lowerPath.startsWith("/pais/") ||
-       lowerPath.startsWith("/estudio/") ||
-       lowerPath.startsWith("/seleccion/"));
-
     if (isTaxonomyRoute) {
-      const parts = url.pathname.toLowerCase().split("/").filter(Boolean);
-      if (parts.length === 2) {
-        const [prefix, slug] = parts;
-        const taxInfo = resolveTaxonomy(slug, prefix);
-        if (taxInfo) {
-          const cache = caches.default;
-          const isMarkdownRequest = acceptHeader.includes("text/markdown") || (acceptHeader.includes("text/plain") && !acceptHeader.includes("text/html"));
-          const cacheKeyUrl = isMarkdownRequest
-            ? new URL(`/_edge_cache/md/taxonomy/${prefix}/${slug}`, url.origin)
-            : new URL(taxInfo.canonicalPath, url.origin);
-          const canonicalKey = new Request(cacheKeyUrl.toString(), request);
-
-          const cached = await cache.match(canonicalKey);
-          if (cached) {
-            return cached;
-          }
-
-          if (!supabaseUrl || !supabaseAnonKey) {
-            return createErrorResponse(500, "Error de configuración: Faltan credenciales de Supabase en el entorno del Worker", url.origin);
-          }
-
-          const rpcUrl = `${supabaseUrl}/rest/v1/rpc/search_movies_offset`;
-          try {
-            const apiResponse = await fetch(rpcUrl, {
-              method: "POST",
-              headers: {
-                apikey: supabaseAnonKey,
-                Authorization: `Bearer ${supabaseAnonKey}`,
-                "Content-Type": "application/json",
-                Accept: "application/json"
-              },
-              body: JSON.stringify(taxInfo.rpcParams)
-            });
-
-            if (!apiResponse.ok) {
-              return createErrorResponse(apiResponse.status >= 500 ? 502 : apiResponse.status, "Error al consultar la categoría", url.origin);
-            }
-
-            const data = await apiResponse.json();
-            const items = Array.isArray(data?.items) ? data.items : (Array.isArray(data) ? data : []);
-            
-            if (items.length === 0) {
-              return createErrorResponse(404, "No se encontraron títulos en esta categoría", url.origin);
-            }
-
-            // Negociación Markdown para Agentes de IA (Perplexity, SearchGPT, Claude, etc.)
-            if (isMarkdownRequest) {
-              const md = renderTaxonomyMarkdown(taxInfo, items, url.origin);
-              return createCachedMarkdownResponse(md, `${url.origin}${taxInfo.canonicalPath}`, canonicalKey, cache, ctx);
-            }
-
-            const html = renderTaxonomyHtml(taxInfo, items, { siteOrigin: url.origin, storageUrl });
-            return createCachedHtmlResponse(html, canonicalKey, cache, ctx);
-          } catch (_) {
-            return createErrorResponse(500, "Error interno del servidor al procesar la categoría", url.origin);
-          }
-        } else {
-          return createErrorResponse(404, "Categoría no reconocida en el catálogo", url.origin);
-        }
-      } else {
-        return createErrorResponse(404, "Ruta de categoría no válida", url.origin);
-      }
+      return handleTaxonomySsr(request, url, acceptHeader, envCfg, ctx);
     }
 
-    // 5. RENDERER SEO EN EDGE PARA PERSONAS VIP EN LA RAÍZ (/:person-slug/)
-    const isReservedPrefix = RESERVED_PREFIXES.some(p => lowerPath.startsWith(p));
-    const isReservedExact = RESERVED_EXACT.has(lowerPath);
-
-    if (!isReservedPrefix && !isReservedExact && !hasFileExtension) {
-      const segments = url.pathname.replace(/^\/+|\/+$/g, "").split("/").filter(Boolean);
-      // Evaluamos únicamente rutas de 1er nivel en la raíz (ej. /tom-cruise/ o /Tom-Cruise)
-      if (segments.length === 1) {
-        const rawSlug = segments[0];
-        const slug = rawSlug.toLowerCase();
-
-        // 5.A EVALUACIÓN O(1) EN MEMORIA DEL ISOLATE
-        // Principio Arquitectónico: VIP_SLUGS decide ÚNICAMENTE si el Worker debe
-        // intentar resolver una ruta raíz como SEO VIP (filtro de enrutamiento O(1)).
-        // Los datos editoriales de la página (biografía, fechas, filmografía) siempre proceden
-        // de Supabase (SSOT). El manifiesto no sustituye a la base de datos.
-        // Si no está en VIP_SLUGS, JAMÁS consulta a la BD y delega de inmediato al origen SPA.
-        if (VIP_SLUGS.has(slug)) {
-          // Normalización estricta de trailing slash, case-insensitivity canónico 301 y eliminación de query string
-          const hasUppercase = /[A-Z]/.test(url.pathname);
-          const missingSlash = !url.pathname.endsWith("/");
-          const hasQuery = Boolean(url.search);
-          if (hasUppercase || missingSlash || hasQuery) {
-            return Response.redirect(new URL(`/${slug}/`, url.origin).toString(), 301);
-          }
-
-          const cache = caches.default;
-          const isMarkdownRequest = acceptHeader.includes("text/markdown") || (acceptHeader.includes("text/plain") && !acceptHeader.includes("text/html"));
-          const cacheKeyUrl = isMarkdownRequest
-            ? new URL(`/_edge_cache/md/vip/${slug}`, url.origin)
-            : new URL(`/${slug}/`, url.origin);
-          const canonicalKey = new Request(cacheKeyUrl.toString(), request);
-
-          const cached = await cache.match(canonicalKey);
-          if (cached) {
-            return cached;
-          }
-
-          // Cache MISS: Consulta a Supabase exclusivamente filtrada por vip <> 0
-          if (!supabaseUrl || !supabaseAnonKey) {
-            return createErrorResponse(500, "Error de configuración: Faltan credenciales de Supabase en el entorno del Worker", url.origin);
-          }
-
-          const selectFields = "id,name,slug,type,vip,birthday,deathday,place_of_birth,biography,titulo_bio,thumbhash_st,countries(id,code,name)";
-          const personQueryUrl = `${supabaseUrl}/rest/v1/people?slug=eq.${encodeURIComponent(slug)}&vip=neq.0&select=${selectFields}&limit=1`;
-
-          try {
-            const personRes = await fetch(personQueryUrl, {
-              headers: {
-                apikey: supabaseAnonKey,
-                Authorization: `Bearer ${supabaseAnonKey}`,
-                Accept: "application/json"
-              }
-            });
-
-            if (!personRes.ok) {
-              return createErrorResponse(personRes.status >= 500 ? 502 : personRes.status, "Error al consultar la ficha de persona", url.origin);
-            }
-
-            const persons = await personRes.json();
-            const person = Array.isArray(persons) && persons.length > 0 ? persons[0] : null;
-
-            if (!person) {
-              return createErrorResponse(404, "Persona VIP no encontrada en el catálogo", url.origin);
-            }
-
-            const defaultRole = (person.type === "D" || person.type === "DA") ? "director" : "actor";
-            const hasBothRoles = person.type === "AD" || person.type === "DA";
-            const activeRole = defaultRole;
-
-            const rpcUrl = `${supabaseUrl}/rest/v1/rpc/search_movies_offset`;
-            const fetchFilmography = async (roleName) => {
-              const rpcParams = {
-                [roleName === "director" ? "director_name" : "actor_name"]: person.name,
-                sort_field: "fa_votes",
-                sort_direction: "desc",
-                page_limit: SHARED_CONFIG.ITEMS_PER_PAGE,
-                get_count: true
-              };
-              try {
-                const res = await fetch(rpcUrl, {
-                  method: "POST",
-                  headers: {
-                    apikey: supabaseAnonKey,
-                    Authorization: `Bearer ${supabaseAnonKey}`,
-                    "Content-Type": "application/json",
-                    Accept: "application/json"
-                  },
-                  body: JSON.stringify(rpcParams)
-                });
-                if (res && res.ok) {
-                  const data = await res.json().catch(() => ({}));
-                  return Array.isArray(data?.items) ? data.items : (Array.isArray(data) ? data : []);
-                }
-              } catch (_) {}
-              return [];
-            };
-
-            const filmographies = { director: [], actor: [] };
-
-            if (hasBothRoles) {
-              [filmographies.director, filmographies.actor] = await Promise.all([
-                fetchFilmography("director"),
-                fetchFilmography("actor")
-              ]);
-            } else {
-              filmographies[activeRole] = await fetchFilmography(activeRole);
-            }
-
-            // Negociación Markdown para Agentes de IA
-            if (isMarkdownRequest) {
-              const md = renderPersonMarkdown(person, { filmographies }, url.origin);
-              return createCachedMarkdownResponse(md, `${url.origin}/${slug}/`, canonicalKey, cache, ctx);
-            }
-
-            const html = renderPersonHtml(person, {
-              activeRole,
-              hasBothRoles,
-              filmographies,
-              siteOrigin: url.origin,
-              baseUrl: "/",
-              storageUrl
-            });
-            return createCachedHtmlResponse(html, canonicalKey, cache, ctx);
-          } catch (_) {
-            return createErrorResponse(500, "Error interno del servidor al procesar la persona VIP", url.origin);
-          }
-        }
-      }
+    const isReservedPrefix = RESERVED_PREFIXES.some((p) => lowerPath.startsWith(p));
+    if (!isReservedPrefix && !RESERVED_EXACT.has(lowerPath) && !hasFileExtension) {
+      const vipRes = await handleVipPersonSsr(request, url, acceptHeader, envCfg, ctx);
+      if (vipRes) return vipRes;
     }
 
-    // 6. NEGOCIACIÓN DE CONTENIDO MARKDOWN (Agentes de IA y LLMs en la raíz)
-    const isRootPath = url.pathname === "/" || url.pathname === "";
-    if ((acceptHeader.includes("text/markdown") || (acceptHeader.includes("text/plain") && !acceptHeader.includes("text/html"))) && isRootPath) {
-      const assetFetcher = env?.ASSETS || { fetch: globalThis.fetch };
-      try {
-        const llmsRequest = new Request(new URL("/llms.txt", url.origin).toString(), request);
-        const llmsResponse = await assetFetcher.fetch(llmsRequest);
-        if (llmsResponse && (llmsResponse.ok || llmsResponse.status === 200)) {
-          const bodyText = await llmsResponse.text();
-          const headers = new Headers(llmsResponse.headers);
-          headers.set("Content-Type", "text/markdown; charset=utf-8");
-          headers.set("Cache-Control", "public, max-age=3600");
-          headers.set("Vary", "Accept");
-          headers.set("x-markdown-tokens", String(Math.ceil(bodyText.length / 4)));
-          applySecurityHeaders(headers);
-          return new Response(bodyText, {
-            status: 200,
-            headers,
-          });
-        }
-      } catch (_) {}
+    // 5. Negociación Markdown en la raíz (/)
+    if ((url.pathname === "/" || url.pathname === "") && isMarkdownAcceptHeader(acceptHeader)) {
+      const rootMdRes = await handleRootMarkdownNegotiation(request, url, env);
+      if (rootMdRes) return rootMdRes;
     }
 
-    // 5. PROXY & EDGE CACHE PARA PÓSTERS DE SUPABASE (/posters/*)
+    // 6. Proxy Edge Cache para imágenes (/posters/* y /vips/*)
     if (url.pathname.startsWith("/posters/")) {
-      const imagePath = url.pathname.replace(/^\/posters\//, "");
-      const originImageUrl = `${storageUrl}/posters/${imagePath}`;
-      return fetchAndCacheImage(originImageUrl, request, ctx);
+      return fetchAndCacheImage(`${envCfg.storageUrl}/posters/${url.pathname.replace(/^\/posters\//, "")}`, request, ctx);
     }
-
-    // 6. PROXY & EDGE CACHE PARA PERFILES VIP DE SUPABASE (/vips/*)
     if (url.pathname.startsWith("/vips/")) {
-      const imagePath = url.pathname.replace(/^\/vips\//, "");
-      const originImageUrl = `${storageUrl}/vips/${imagePath}`;
-      return fetchAndCacheImage(originImageUrl, request, ctx);
+      return fetchAndCacheImage(`${envCfg.storageUrl}/vips/${url.pathname.replace(/^\/vips\//, "")}`, request, ctx);
     }
 
-    // 7. PETICIÓN POR DEFECTO A STATIC ASSETS DE CLOUDFLARE (Fallback a fetch si no hay binding en tests)
-    const assetFetcher = env?.ASSETS || { fetch: globalThis.fetch };
-    const response = await assetFetcher.fetch(request);
-    const headers = new Headers(response.headers);
-
-    // 7.A Assets versionados con hash (/assets/*) y /seo-card*.css -> Caché inmutable (1 año)
-    if (url.pathname.startsWith("/assets/") || url.pathname.startsWith("/seo-card")) {
-      headers.set("Cache-Control", "public, max-age=31536000, immutable");
-      headers.set("X-Content-Type-Options", "nosniff");
-    }
-    // 7.B Archivos llms.txt y llms-full.txt -> Metadatos Markdown y tokens para agentes
-    else if (url.pathname === "/llms.txt" || url.pathname === "/llms-full.txt") {
-      headers.set("Content-Type", "text/markdown; charset=utf-8");
-      headers.set("Cache-Control", "public, max-age=3600");
-      headers.set("Vary", "Accept");
-      try {
-        const clone = response.clone();
-        const text = await clone.text();
-        if (text) {
-          headers.set("x-markdown-tokens", String(Math.ceil(text.length / 4)));
-        }
-      } catch (_) {}
-      applySecurityHeaders(headers);
-    }
-    // 7.C Respuestas HTML / Rutas SPA -> Revalidación y cabeceras de seguridad simétricas
-    else if (headers.get("Content-Type")?.includes("text/html") || !url.pathname.includes(".")) {
-      headers.set("Cache-Control", "public, max-age=0, must-revalidate");
-      headers.set("Link", '</llms.txt>; rel="alternate"; type="text/markdown"');
-      headers.set("Vary", "Accept");
-      applySecurityHeaders(headers);
-    }
-
-    return new Response(response.body, {
-      status: response.status,
-      statusText: response.statusText,
-      headers,
-    });
+    // 7. Static Assets y SPA fallback
+    return handleStaticAsset(request, url, env);
   },
 };
 

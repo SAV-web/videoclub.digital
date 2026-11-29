@@ -2,7 +2,7 @@ import { CONFIG, ICONS, CSS_CLASSES, SELECTORS, FILTER_CONFIG, REGIONAL_GROUPS, 
 import { debounce, triggerPopAnimation, createElement, triggerHapticFeedback, highlightAccentInsensitive, normalizeText, capitalizeWords } from "../../utils.js";
 import { fetchDirectorSuggestions, fetchActorSuggestions, fetchCountrySuggestions, fetchGenreSuggestions, getCachedPersonDetails, fetchPersonDetails, fetchMovies } from "../../api.js";
 import { getActiveFilters, setFilter, combinePersonFilter, toggleExcludedFilter, getActiveFilterCount, resetFiltersState, setSort, setMediaType, getCurrentPage, setSearchTerm, getTotalMovies, appEvents } from "../../state.js";
-import { getActivePeopleCount, toSlug } from "../../contracts.js";
+import { getActivePeopleCount } from "../../contracts.js";
 import { canOfferCollaboratorCombine, isPrimaryActivePersonVip, loadVipSlugs, prepareVipPersonCombine, resolvePersonDisplayName } from "../../vipPerson.js";
 import { showToast, clearToast, clearAllSidebarAutocomplete, notifyRemovedPersonIncompatibleFilters, updateTypeFilterUI, updateMobileStatusBar } from "../../ui.js";
 import { updateUrl } from "../../router.js";

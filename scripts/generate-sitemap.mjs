@@ -14,7 +14,7 @@ import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
-import { createClient } from "@supabase/supabase-js";
+import { createSupabaseAnonScriptClient, queryWithRetry } from "./helpers/supabase-script.mjs";
 import { startViteSsrServer } from "./helpers/vite-ssr.mjs";
 
 const viteEnv = await startViteSsrServer([
@@ -29,55 +29,18 @@ const [{
 }] = viteEnv.modules;
 await viteEnv.close();
 
-// Cargar .env si existe en entorno local
-try {
-  if (typeof process.loadEnvFile === "function") {
-    process.loadEnvFile();
-  }
-} catch {
-  // Ignorar si no existe
-}
-
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const projectRoot = path.resolve(__dirname, "../");
 const publicDir = path.resolve(projectRoot, "public");
 const distDir = path.resolve(projectRoot, "dist");
 
-const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
-const supabaseAnonKey = process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY;
-
-if (!supabaseUrl || !supabaseAnonKey) {
-  throw new Error("Missing SUPABASE_URL or SUPABASE_ANON_KEY environment variable. Ensure .env exists or variables are set.");
-}
-
 const SITE_ORIGIN = "https://videoclub.digital";
 const PAGE_SIZE = 1000;
 
-async function queryWithRetry(queryFn, description, maxRetries = 4, baseDelayMs = 1500) {
-  let attempt = 0;
-  while (attempt < maxRetries) {
-    try {
-      const result = await queryFn();
-      if (result.error) {
-        throw result.error;
-      }
-      return result;
-    } catch (err) {
-      attempt++;
-      if (attempt >= maxRetries) {
-        throw new Error(`[sitemap] Falló ${description} tras ${maxRetries} intentos: ${err.message || err}`);
-      }
-      const delay = Math.round(baseDelayMs * Math.pow(2, attempt - 1) + Math.random() * 500);
-      console.warn(`[WARN] ${description} falló (${err.message || err}). Reintentando en ${delay}ms (intento ${attempt + 1}/${maxRetries})...`);
-      await new Promise((r) => setTimeout(r, delay));
-    }
-  }
-}
-
 async function generateSitemap() {
   console.log("Iniciando generación de sitemap canónico desde Supabase...");
-  const supabase = createClient(supabaseUrl, supabaseAnonKey);
+  const supabase = createSupabaseAnonScriptClient();
 
   const slugs = [];
   let from = 0;
@@ -92,7 +55,8 @@ async function generateSitemap() {
           .neq("slug", "")
           .range(from, from + PAGE_SIZE - 1)
           .order("id", { ascending: true }),
-      `consulta slugs de películas (offset ${from})`
+      `consulta slugs de películas (offset ${from})`,
+      { label: "sitemap" }
     );
 
     if (!data || data.length === 0) break;

@@ -497,6 +497,16 @@
   }
 }
 
+/* Reserva el hueco al final del enlace para impedir que '+' empiece una línea solo en móvil */
+@media (hover: none) and (pointer: coarse) {
+  .is-quick-view :is(
+    [data-template="director"],
+    [data-template="actors-container"].is-cast-combine-expanded
+  ) .modal-person-item:has(.modal-person-combine-btn) > a {
+    padding-right: 21px;
+  }
+}
+
 .is-quick-view .modal-person-anchor {
   position: relative;
   display: inline;
@@ -505,6 +515,10 @@
     width: auto;
     height: auto;
     vertical-align: baseline;
+
+    &::before {
+      content: "\2060";
+    }
   }
 }
 
@@ -599,11 +613,20 @@
   }
 
   @media (hover: none) and (pointer: coarse) {
-    position: static;
-    vertical-align: middle;
-    margin-left: 4px;
+    position: absolute;
+    left: -17px;
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: 6;
+    margin-left: 0;
     opacity: 1;
     pointer-events: auto;
+
+    &::after {
+      content: "";
+      position: absolute;
+      inset: -6px -4px;
+    }
   }
 
   &:focus-visible {

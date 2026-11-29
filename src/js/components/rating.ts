@@ -262,7 +262,7 @@ function handleRatingKeyDown(event: KeyboardEvent): void {
 export function initRatingInteractions(root: HTMLElement): () => void {
   if (!root) return () => {};
 
-  const onMouseOver = (e: MouseEvent) => {
+  const handlePreviewEnter = (e: MouseEvent | FocusEvent) => {
     const target = e.target as HTMLElement;
     const starIcon = target.closest<HTMLElement>(".star-icon");
     if (!starIcon) return;
@@ -272,27 +272,7 @@ export function initRatingInteractions(root: HTMLElement): () => void {
     }
   };
 
-  const onMouseOut = (e: MouseEvent) => {
-    const target = e.target as HTMLElement;
-    const starContainer = target.closest<HTMLElement>('[data-action="set-rating-estrellas"]');
-    if (!starContainer || !root.contains(starContainer)) return;
-    const related = e.relatedTarget as HTMLElement | null;
-    if (!related || !starContainer.contains(related)) {
-      handleRatingPreviewLeave(starContainer);
-    }
-  };
-
-  const onFocusIn = (e: FocusEvent) => {
-    const target = e.target as HTMLElement;
-    const starIcon = target.closest<HTMLElement>(".star-icon");
-    if (!starIcon) return;
-    const starContainer = starIcon.closest<HTMLElement>('[data-action="set-rating-estrellas"]');
-    if (starContainer && root.contains(starContainer)) {
-      handleRatingPreviewEnter(e, starContainer);
-    }
-  };
-
-  const onFocusOut = (e: FocusEvent) => {
+  const handlePreviewLeave = (e: MouseEvent | FocusEvent) => {
     const target = e.target as HTMLElement;
     const starContainer = target.closest<HTMLElement>('[data-action="set-rating-estrellas"]');
     if (!starContainer || !root.contains(starContainer)) return;
@@ -309,17 +289,17 @@ export function initRatingInteractions(root: HTMLElement): () => void {
     }
   };
 
-  root.addEventListener("mouseover", onMouseOver as EventListener, { passive: true });
-  root.addEventListener("mouseout", onMouseOut as EventListener, { passive: true });
-  root.addEventListener("focusin", onFocusIn as EventListener);
-  root.addEventListener("focusout", onFocusOut as EventListener);
+  root.addEventListener("mouseover", handlePreviewEnter as EventListener, { passive: true });
+  root.addEventListener("mouseout", handlePreviewLeave as EventListener, { passive: true });
+  root.addEventListener("focusin", handlePreviewEnter as EventListener);
+  root.addEventListener("focusout", handlePreviewLeave as EventListener);
   root.addEventListener("keydown", onKeyDown as EventListener);
 
   return () => {
-    root.removeEventListener("mouseover", onMouseOver as EventListener);
-    root.removeEventListener("mouseout", onMouseOut as EventListener);
-    root.removeEventListener("focusin", onFocusIn as EventListener);
-    root.removeEventListener("focusout", onFocusOut as EventListener);
+    root.removeEventListener("mouseover", handlePreviewEnter as EventListener);
+    root.removeEventListener("mouseout", handlePreviewLeave as EventListener);
+    root.removeEventListener("focusin", handlePreviewEnter as EventListener);
+    root.removeEventListener("focusout", handlePreviewLeave as EventListener);
     root.removeEventListener("keydown", onKeyDown as EventListener);
   };
 }

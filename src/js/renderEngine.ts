@@ -115,11 +115,6 @@ function invalidateMyListGridViewCache(): void {
 appEvents.on("userMovieDataChanged", invalidateMyListGridViewCache);
 appEvents.on("userDataUpdated", invalidateMyListGridViewCache);
 
-export function clearGridViewCache(): void {
-  gridViewCache.clear();
-  lastRenderedViewMeta = null;
-}
-
 function buildViewKey(filters: ActiveFilters, page: number, isWallMode: boolean): string {
   const { pathname, search } = stateToPrettyUrl(filters, page);
   const urlPart = search ? `${pathname}?${search}` : pathname;
@@ -299,6 +294,262 @@ function syncActivePersonCollaborators(
   }
 }
 
+function applyRestoreScroll(restoreScrollY: number | null): void {
+  window.scrollTo({ top: restoreScrollY !== null ? restoreScrollY : 0, behavior: "auto" });
+}
+
+function tryRestoreFromGridCache(
+  targetFilters: ActiveFilters,
+  page: number,
+  targetViewKey: string,
+  isWallMode: boolean,
+  replaceHistory: boolean,
+  restoreScrollY: number | null
+): boolean {
+  const cachedSnapshot = gridViewCache.get(targetViewKey);
+  if (!cachedSnapshot || !dom.gridContainer) return false;
+
+  gridViewCache.delete(targetViewKey);
+  captureOutgoingViewSnapshot(targetViewKey);
+
+  setCurrentPage(page);
+  updateUrl({ replace: replaceHistory });
+  updateTypeFilterUI(targetFilters.mediaType as "movies" | "series" | "all");
+  updatePageTitle(cachedSnapshot.movies);
+
+  if (!cachedSnapshot.isMyList && cachedSnapshot.userDataVersion !== userDataVersion) {
+    const cards = cachedSnapshot.fragment.querySelectorAll<MovieCardElement>(".movie-card[data-movie-id]");
+    cards.forEach((card) => updateCardUI(card));
+  }
+
+  restoreGridNodes(dom.gridContainer, cachedSnapshot.fragment);
+
+  if (cachedSnapshot.totalMovies >= 0) {
+    applyResolvedTotal(cachedSnapshot.totalMovies, cachedSnapshot.movies, cachedSnapshot.hasVip, cachedSnapshot.vipData);
+  } else {
+    setTotalMovies(-1);
+    updateTotalResultsUI(-1);
+    scheduleInitialSeo(cachedSnapshot.movies, cachedSnapshot.movies.length);
+    if (dom.paginationContainer) dom.paginationContainer.textContent = "";
+    const baseLimit = isWallMode ? CONFIG.WALL_MODE_ITEMS_PER_PAGE : CONFIG.ITEMS_PER_PAGE;
+    const firstPageLimit = isWallMode ? CONFIG.WALL_MODE_DYNAMIC_PAGE_SIZE_LIMIT : CONFIG.DYNAMIC_PAGE_SIZE_LIMIT;
+    if (dom.headerPrevBtn) dom.headerPrevBtn.disabled = page <= 1;
+    if (dom.headerNextBtn) {
+      dom.headerNextBtn.disabled = cachedSnapshot.movies.length < (page === 1 && cachedSnapshot.hasVip ? firstPageLimit - 1 : baseLimit);
+    }
+  }
+
+  syncActivePersonCollaborators(targetFilters, cachedSnapshot.movies, cachedSnapshot.totalMovies, page);
+
+  if (cachedSnapshot.isCleanHome && cachedSnapshot.movies.length > 0) {
+    runFlipOnboarding(dom.gridContainer);
+  }
+
+  lastRenderedViewMeta = {
+    viewKey: cachedSnapshot.viewKey,
+    isWallMode: cachedSnapshot.isWallMode,
+    isMyList: cachedSnapshot.isMyList,
+    page: cachedSnapshot.page,
+    fetchLimit: cachedSnapshot.fetchLimit,
+    fetchOffset: cachedSnapshot.fetchOffset,
+    movies: cachedSnapshot.movies,
+    rawMovies: cachedSnapshot.rawMovies,
+    totalMovies: cachedSnapshot.totalMovies,
+    vipData: cachedSnapshot.vipData,
+    hasVip: cachedSnapshot.hasVip,
+    userDataVersion,
+    isCleanHome: cachedSnapshot.isCleanHome,
+  };
+
+  applyRestoreScroll(restoreScrollY);
+  document.body.classList.remove(CSS_CLASSES.IS_FETCHING);
+  dom.gridContainer.classList.remove(CSS_CLASSES.IS_FETCHING);
+  dom.gridContainer.setAttribute("aria-busy", "false");
+
+  if (cachedSnapshot.isMyList) {
+    scheduleMyListBackgroundRevalidation(
+      targetFilters,
+      page,
+      cachedSnapshot.fetchLimit,
+      true,
+      { total: cachedSnapshot.totalMovies, items: cachedSnapshot.rawMovies },
+      cachedSnapshot.fetchOffset
+    );
+  }
+  return true;
+}
+
+function scheduleLoadingSkeletonIfNeeded(
+  targetViewKey: string,
+  forceSkeleton: boolean,
+  isYearFilter: boolean
+): ReturnType<typeof setTimeout> | null {
+  const hasExistingContent = Boolean(
+    dom.gridContainer?.querySelector(".movie-card, .person-card, .collection-card")
+  );
+  if (!forceSkeleton && hasExistingContent) return null;
+
+  if (forceSkeleton) {
+    captureOutgoingViewSnapshot(targetViewKey);
+    renderSkeletons(dom.gridContainer, dom.paginationContainer);
+    return null;
+  }
+
+  interface NetworkInfo {
+    effectiveType?: "slow-2g" | "2g" | "3g" | "4g";
+  }
+  const nav = navigator as Navigator & {
+    connection?: NetworkInfo;
+    mozConnection?: NetworkInfo;
+    webkitConnection?: NetworkInfo;
+  };
+  const effType = (nav.connection || nav.mozConnection || nav.webkitConnection)?.effectiveType;
+  const skeletonDelay = isYearFilter
+    ? 300
+    : (effType === "slow-2g" ? 0 : effType === "2g" ? 50 : effType === "3g" ? 100 : 150);
+
+  return setTimeout(() => {
+    captureOutgoingViewSnapshot(targetViewKey);
+    renderSkeletons(dom.gridContainer, dom.paginationContainer);
+  }, skeletonDelay);
+}
+
+interface CatalogFetchPlan {
+  confirmedHasVip: boolean;
+  fetchLimit: number;
+  fetchOffset: number;
+  groupPromise: Promise<{ type: "collection" | "studio"; code: string; thumbhash_st: string | null }> | null;
+  peoplePromise: Promise<Array<PersonDetails | null>> | null;
+}
+
+function prepareCatalogFetchPlan(
+  activeFilters: ActiveFilters,
+  activeVipEntries: ReturnType<typeof resolveActiveVipPeople>,
+  page: number,
+  basePageSize: number,
+  firstPageLimit: number
+): CatalogFetchPlan | Promise<CatalogFetchPlan> {
+  let confirmedHasVip = false;
+  let fetchLimit = page === 1 ? firstPageLimit : basePageSize + 2;
+  let fetchOffset = (page - 1) * basePageSize;
+  let groupPromise: CatalogFetchPlan["groupPromise"] = null;
+  let peoplePromise: CatalogFetchPlan["peoplePromise"] = null;
+
+  const hasGroupVip = !activeFilters.myList && !activeFilters.searchTerm && (!!activeFilters.selection || !!activeFilters.studio);
+
+  if (hasGroupVip) {
+    confirmedHasVip = true;
+    const groupType = activeFilters.selection ? "selection" : "studio";
+    const groupCode = (activeFilters.selection || activeFilters.studio) as string;
+    groupPromise = fetchGroupDetails(groupType, groupCode).then((data) => ({
+      type: groupType === "selection" ? "collection" as const : "studio" as const,
+      code: groupCode,
+      thumbhash_st: data?.thumbhash_st || null
+    }));
+
+    if (page === 1) {
+      fetchLimit = firstPageLimit - 1;
+      fetchOffset = 0;
+    } else {
+      fetchOffset = ((page - 1) * basePageSize) - 1;
+    }
+  } else if (activeVipEntries.length > 0) {
+    if (page === 1) {
+      fetchOffset = 0;
+      peoplePromise = Promise.all(activeVipEntries.map((entry) => fetchPersonDetails(entry.role, entry.name)));
+    } else {
+      return Promise.all(activeVipEntries.map((entry) => fetchPersonDetails(entry.role, entry.name))).then((peopleData) => {
+        const resolvedHasVip = syncAndResolveAllVips(peopleData, activeVipEntries) !== null;
+        return {
+          confirmedHasVip: resolvedHasVip,
+          fetchLimit,
+          fetchOffset: resolvedHasVip ? ((page - 1) * basePageSize) - 1 : (page - 1) * basePageSize,
+          groupPromise: null,
+          peoplePromise: null
+        };
+      });
+    }
+  }
+
+  return { confirmedHasVip, fetchLimit, fetchOffset, groupPromise, peoplePromise };
+}
+
+async function tryHandleYearOrOutOfRangePage(params: {
+  isYearFilter: boolean;
+  movies: MappedMovie[];
+  effectiveTotal: number;
+  currentKnownTotal: number;
+  page: number;
+  basePageSize: number;
+  firstPageLimit: number;
+  confirmedHasVip: boolean;
+  vipData: VipData | null;
+  activeFilters: ActiveFilters;
+  signal: AbortSignal;
+  replaceHistory: boolean;
+  restoreScrollY: number | null;
+}): Promise<boolean> {
+  const {
+    isYearFilter, movies, effectiveTotal, currentKnownTotal, page, basePageSize,
+    firstPageLimit, confirmedHasVip, vipData, activeFilters, signal, replaceHistory, restoreScrollY
+  } = params;
+
+  if (isYearFilter) {
+    const metrics = computeGridPaginationMetrics(effectiveTotal, basePageSize, confirmedHasVip);
+    if ((effectiveTotal >= 0 && currentKnownTotal > 0 && effectiveTotal !== currentKnownTotal) || (effectiveTotal >= 0 && page > metrics.totalPages)) {
+      const p1Limit = confirmedHasVip ? firstPageLimit - 1 : firstPageLimit;
+      const p1Result = await fetchMovies(activeFilters, 1, p1Limit, signal, false, 0);
+      if (p1Result.aborted) return true;
+
+      setCurrentPage(1);
+      updateUrl({ replace: replaceHistory });
+      await updateDomWithResults(p1Result.items || [], effectiveTotal, vipData, confirmedHasVip, p1Limit, 0);
+      applyRestoreScroll(restoreScrollY);
+      return true;
+    }
+
+    if (effectiveTotal >= 0 && currentKnownTotal > 0 && effectiveTotal === currentKnownTotal) {
+      let slotBudget = basePageSize;
+      if (page === metrics.totalPages) {
+        slotBudget = metrics.isOrphanPage ? basePageSize + metrics.lastPageSlots : metrics.lastPageSlots;
+      }
+      const currentLimit = (page === 1 && confirmedHasVip) ? slotBudget - 1 : slotBudget;
+      const moviesToRender = movies.length > currentLimit ? movies.slice(0, currentLimit) : movies;
+
+      const currentCardIds = Array.from(dom.gridContainer?.querySelectorAll<HTMLElement>('.movie-card') || [])
+        .map((el) => el.dataset.movieId || "")
+        .filter(Boolean);
+      const isIdenticalPage = currentCardIds.length === moviesToRender.length &&
+        currentCardIds.every((id, idx) => id === String(moviesToRender[idx].id));
+
+      if (isIdenticalPage) {
+        applyResolvedTotal(effectiveTotal, movies, confirmedHasVip, vipData);
+        updatePageTitle(movies);
+        return true;
+      }
+    }
+  }
+
+  if (movies.length === 0 && page > 1 && effectiveTotal > 0) {
+    const metrics = computeGridPaginationMetrics(effectiveTotal, basePageSize, confirmedHasVip);
+    const targetPage = Math.min(page, Math.max(1, metrics.totalPages));
+    if (targetPage !== page) {
+      const targetOffset = confirmedHasVip ? ((targetPage - 1) * basePageSize) - 1 : (targetPage - 1) * basePageSize;
+      const targetLimit = basePageSize + 2;
+      const clampedResult = await fetchMovies(activeFilters, targetPage, targetLimit, signal, false, targetOffset);
+      if (clampedResult.aborted || signal.aborted) return true;
+
+      setCurrentPage(targetPage);
+      updateUrl({ replace: true });
+      await updateDomWithResults(clampedResult.items || [], effectiveTotal, vipData, confirmedHasVip, targetLimit, targetOffset);
+      applyRestoreScroll(restoreScrollY);
+      return true;
+    }
+  }
+
+  return false;
+}
+
 /**
  * Carga películas según el estado activo y las pinta en la cuadrícula principal.
  */
@@ -314,82 +565,15 @@ export async function loadAndRenderMovies(
     : false;
   const targetViewKey = buildViewKey(targetFilters, page, isWallMode);
 
-  // Fast-Path BFCache intra-SPA (restauración instantánea de nodos DOM en Atrás/Adelante)
-  if (allowViewCache && !forceSkeleton && !isYearFilter) {
-    const cachedSnapshot = gridViewCache.get(targetViewKey);
-    if (cachedSnapshot && dom.gridContainer) {
-      gridViewCache.delete(targetViewKey);
-      captureOutgoingViewSnapshot(targetViewKey);
-
-      setCurrentPage(page);
-      updateUrl({ replace: replaceHistory });
-      updateTypeFilterUI(targetFilters.mediaType as "movies" | "series" | "all");
-      updatePageTitle(cachedSnapshot.movies);
-
-      if (!cachedSnapshot.isMyList && cachedSnapshot.userDataVersion !== userDataVersion) {
-        const cards = cachedSnapshot.fragment.querySelectorAll<MovieCardElement>(".movie-card[data-movie-id]");
-        cards.forEach((card) => updateCardUI(card));
-      }
-
-      restoreGridNodes(dom.gridContainer, cachedSnapshot.fragment);
-
-      if (cachedSnapshot.totalMovies >= 0) {
-        applyResolvedTotal(cachedSnapshot.totalMovies, cachedSnapshot.movies, cachedSnapshot.hasVip, cachedSnapshot.vipData);
-      } else {
-        setTotalMovies(-1);
-        updateTotalResultsUI(-1);
-        scheduleInitialSeo(cachedSnapshot.movies, cachedSnapshot.movies.length);
-        if (dom.paginationContainer) dom.paginationContainer.textContent = "";
-        const baseLimit = isWallMode ? CONFIG.WALL_MODE_ITEMS_PER_PAGE : CONFIG.ITEMS_PER_PAGE;
-        const firstPageLimit = isWallMode ? CONFIG.WALL_MODE_DYNAMIC_PAGE_SIZE_LIMIT : CONFIG.DYNAMIC_PAGE_SIZE_LIMIT;
-        if (dom.headerPrevBtn) dom.headerPrevBtn.disabled = page <= 1;
-        if (dom.headerNextBtn) dom.headerNextBtn.disabled = cachedSnapshot.movies.length < (page === 1 && cachedSnapshot.hasVip ? firstPageLimit - 1 : baseLimit);
-      }
-
-      syncActivePersonCollaborators(targetFilters, cachedSnapshot.movies, cachedSnapshot.totalMovies, page);
-
-      if (cachedSnapshot.isCleanHome && cachedSnapshot.movies.length > 0) {
-        runFlipOnboarding(dom.gridContainer);
-      }
-
-      lastRenderedViewMeta = {
-        viewKey: cachedSnapshot.viewKey,
-        isWallMode: cachedSnapshot.isWallMode,
-        isMyList: cachedSnapshot.isMyList,
-        page: cachedSnapshot.page,
-        fetchLimit: cachedSnapshot.fetchLimit,
-        fetchOffset: cachedSnapshot.fetchOffset,
-        movies: cachedSnapshot.movies,
-        rawMovies: cachedSnapshot.rawMovies,
-        totalMovies: cachedSnapshot.totalMovies,
-        vipData: cachedSnapshot.vipData,
-        hasVip: cachedSnapshot.hasVip,
-        userDataVersion,
-        isCleanHome: cachedSnapshot.isCleanHome,
-      };
-
-      const targetScroll = restoreScrollY !== null ? restoreScrollY : 0;
-      window.scrollTo({ top: targetScroll, behavior: "auto" });
-
-      document.body.classList.remove(CSS_CLASSES.IS_FETCHING);
-      dom.gridContainer.classList.remove(CSS_CLASSES.IS_FETCHING);
-      dom.gridContainer.setAttribute("aria-busy", "false");
-
-      if (cachedSnapshot.isMyList) {
-        scheduleMyListBackgroundRevalidation(
-          targetFilters,
-          page,
-          cachedSnapshot.fetchLimit,
-          true,
-          { total: cachedSnapshot.totalMovies, items: cachedSnapshot.rawMovies },
-          cachedSnapshot.fetchOffset
-        );
-      }
-      return;
-    }
+  if (
+    allowViewCache &&
+    !forceSkeleton &&
+    !isYearFilter &&
+    tryRestoreFromGridCache(targetFilters, page, targetViewKey, isWallMode, replaceHistory, restoreScrollY)
+  ) {
+    return;
   }
 
-  // 1. Actualizar estado -> 2. Actualizar URL -> 3. Actualizar SEO canónico -> 4. Lanzar fetch
   setCurrentPage(page);
   updateUrl({ replace: replaceHistory });
   updatePageTitle();
@@ -398,172 +582,54 @@ export async function loadAndRenderMovies(
   dom.gridContainer?.classList.add(CSS_CLASSES.IS_FETCHING);
   dom.gridContainer?.setAttribute("aria-busy", "true");
 
-  let skeletonTimeout: ReturnType<typeof setTimeout> | null = null;
-
-  // Diferenciar:
-  // 1. Primera carga / ausencia de contenido previo / forzado explícito -> Usar skeleton normalmente.
-  // 2. Navegación con contenido ya visible -> Mantener temporalmente el grid anterior (.is-fetching)
-  //    sin parpadeo de skeletons hasta que la nueva respuesta lo sustituya de una sola vez.
-  const hasExistingContent = Boolean(
-    dom.gridContainer?.querySelector(".movie-card, .person-card, .collection-card")
-  );
-
-  if (forceSkeleton || !hasExistingContent) {
-    if (forceSkeleton) {
-      captureOutgoingViewSnapshot(targetViewKey);
-      renderSkeletons(dom.gridContainer, dom.paginationContainer);
-    } else {
-      interface NetworkInfo {
-        effectiveType?: "slow-2g" | "2g" | "3g" | "4g";
-      }
-      const nav = navigator as Navigator & {
-        connection?: NetworkInfo;
-        mozConnection?: NetworkInfo;
-        webkitConnection?: NetworkInfo;
-      };
-      const connection = nav.connection || nav.mozConnection || nav.webkitConnection;
-      const effType = connection?.effectiveType;
-      const skeletonDelay = isYearFilter ? 300 : (effType === "slow-2g" ? 0 : effType === "2g" ? 50 : effType === "3g" ? 100 : 150);
-
-      skeletonTimeout = setTimeout(() => {
-        captureOutgoingViewSnapshot(targetViewKey);
-        renderSkeletons(dom.gridContainer, dom.paginationContainer);
-      }, skeletonDelay);
-    }
-  }
+  const skeletonTimeout = scheduleLoadingSkeletonIfNeeded(targetViewKey, forceSkeleton, isYearFilter);
 
   const currentKnownTotal = getTotalMovies();
-  let activeFilters = getActiveFilters();
+  const activeFilters = getActiveFilters();
   updateHeaderPaginationState(getCurrentPage(), currentKnownTotal);
   updateTypeFilterUI(activeFilters.mediaType as "movies" | "series" | "all");
 
   try {
     let vipData: VipData | null = null;
-    let confirmedHasVip = false;
-
-    const activePeopleCount = getActivePeopleCount(activeFilters);
-    if (activePeopleCount > 0) {
+    if (getActivePeopleCount(activeFilters) > 0) {
       void loadVipSlugs();
     }
 
     const activeVipEntries = resolveActiveVipPeople(activeFilters);
-    const hasGroupVip = !activeFilters.myList && !activeFilters.searchTerm && (!!activeFilters.selection || !!activeFilters.studio);
-
-    const isWallMode = document.body.classList.contains(CSS_CLASSES.ROTATION_DISABLED);
     const basePageSize = isWallMode ? CONFIG.WALL_MODE_ITEMS_PER_PAGE : CONFIG.ITEMS_PER_PAGE;
     const firstPageLimit = isWallMode ? CONFIG.WALL_MODE_DYNAMIC_PAGE_SIZE_LIMIT : CONFIG.DYNAMIC_PAGE_SIZE_LIMIT;
 
-    // Promesas para entidades especiales (colecciones, estudios y personas en página 1),
-    // que permiten paralelizar su obtención con el catálogo en la misma ráfaga de red
-    let groupPromise: Promise<{ type: "collection" | "studio"; code: string; thumbhash_st: string | null }> | null = null;
-    let peoplePromise: Promise<Array<PersonDetails | null>> | null = null;
+    const planCandidate = prepareCatalogFetchPlan(activeFilters, activeVipEntries, page, basePageSize, firstPageLimit);
+    const plan = planCandidate instanceof Promise ? await planCandidate : planCandidate;
+    if (signal.aborted) return;
 
-    let fetchLimit: number = basePageSize;
-    let fetchOffset = (page - 1) * basePageSize;
+    let { confirmedHasVip } = plan;
+    const { fetchLimit, fetchOffset, groupPromise, peoplePromise } = plan;
 
-    if (hasGroupVip) {
-      // 1. Grupos (Colecciones y Estudios): El VIP es determinista y estático (siempre hay tarjeta VIP en pág 1).
-      confirmedHasVip = true;
-      const groupType = activeFilters.selection ? "selection" : "studio";
-      const groupCode = (activeFilters.selection || activeFilters.studio) as string;
-      groupPromise = fetchGroupDetails(groupType, groupCode).then(data => ({
-        type: groupType === "selection" ? "collection" as const : "studio" as const,
-        code: groupCode,
-        thumbhash_st: data?.thumbhash_st || null
-      }));
-
-      if (page === 1) {
-        fetchLimit = firstPageLimit - 1;
-        fetchOffset = 0;
-      } else {
-        fetchLimit = basePageSize + 2;
-        fetchOffset = ((page - 1) * basePageSize) - 1;
-      }
-    } else if (activeVipEntries.length > 0) {
-      // 2. Personas (1 VIP o combinación de 2 VIPs)
-      if (page === 1) {
-        // En página 1, el offset es invariablemente 0. Disparamos la consulta de persona(s) y catálogo
-        // 100% en paralelo (eliminando el Waterfall de ~80-120 ms). Solicitamos la cuota completa
-        // firstPageLimit (44) y, si tras responder resulta ser VIP, podamos el ítem sobrante en memoria.
-        fetchLimit = firstPageLimit;
-        fetchOffset = 0;
-        peoplePromise = Promise.all(
-          activeVipEntries.map((entry) => fetchPersonDetails(entry.role, entry.name))
-        );
-      } else {
-        // En página 2+, el offset depende estrictamente del estatus VIP (41 si es VIP, 42 si no).
-        // Al haber navegado previamente por la pág 1, personCache responde síncronamente en 0 ms.
-        const peopleData = await Promise.all(
-          activeVipEntries.map((entry) => fetchPersonDetails(entry.role, entry.name))
-        );
-        confirmedHasVip = syncAndResolveAllVips(peopleData, activeVipEntries) !== null;
-        fetchLimit = basePageSize + 2;
-        fetchOffset = confirmedHasVip ? ((page - 1) * basePageSize) - 1 : (page - 1) * basePageSize;
-      }
-    } else {
-      if (page === 1) {
-        fetchLimit = firstPageLimit;
-      } else {
-        fetchLimit = basePageSize + 2;
-      }
-    }
-
-    // En catálogo general limpio (/), mantenemos shouldRequestCount = false para no penalizar
-    // el Fast-Path de ~1.5 ms de la primera página y resolvemos el conteo de forma diferida en background.
-    // Cuando hay filtros activos (o filtro de año en pág > 1), solicitamos get_count = true directamente
-    // en la primera llamada unificada para evitar duplicar peticiones RPC innecesarias a la base de datos.
     const hasFilters = hasActiveMeaningfulFilters() || Boolean(activeFilters.mediaType && activeFilters.mediaType !== 'all');
-    const isCriticalCountNeeded = isYearFilter && page > 1;
-    const shouldRequestCount = hasFilters || isCriticalCountNeeded;
+    const shouldRequestCount = hasFilters || (isYearFilter && page > 1);
 
-    const catalogPromise = fetchMovies(
-      activeFilters,
-      page,
-      fetchLimit,
-      signal,
-      shouldRequestCount,
-      fetchOffset
-    );
-
-    const [groupResult, peopleData, catalogResult] = await Promise.all([
-      groupPromise,
-      peoplePromise,
-      catalogPromise
-    ]);
+    const catalogPromise = fetchMovies(activeFilters, page, fetchLimit, signal, shouldRequestCount, fetchOffset);
+    const [groupResult, peopleData, catalogResult] = await Promise.all([groupPromise, peoplePromise, catalogPromise]);
 
     let unprunedPageMovies: MappedMovie[] | null = null;
 
     if (groupResult && page === 1) {
-      vipData = {
-        type: groupResult.type,
-        code: groupResult.code,
-        thumbhash_st: groupResult.thumbhash_st
-      };
+      vipData = { type: groupResult.type, code: groupResult.code, thumbhash_st: groupResult.thumbhash_st };
     } else if (peopleData && page === 1) {
       const resolvedVips = syncAndResolveAllVips(peopleData, activeVipEntries);
-
       if (resolvedVips) {
         confirmedHasVip = true;
         vipData = resolvedVips.length === 2
-          ? {
-              type: "dual-person",
-              data: [resolvedVips[0], resolvedVips[1]],
-              filterKeys: [activeVipEntries[0].filterKey, activeVipEntries[1].filterKey]
-            }
+          ? { type: "dual-person", data: [resolvedVips[0], resolvedVips[1]], filterKeys: [activeVipEntries[0].filterKey, activeVipEntries[1].filterKey] }
           : { type: "person", data: resolvedVips[0] };
 
-        // Si es VIP en página 1, la tarjeta VIP consume 1 slot. Si el catálogo devolvió
-        // la cuota completa (firstPageLimit = 44), podamos el ítem sobrante a 43 (firstPageLimit - 1).
         if (catalogResult.items && catalogResult.items.length > firstPageLimit - 1) {
           unprunedPageMovies = catalogResult.items;
           catalogResult.items = catalogResult.items.slice(0, firstPageLimit - 1);
         }
         appEvents.emit("updateSidebarUI");
-      } else if (
-        activeVipEntries.length === 1 &&
-        !peopleData[0] &&
-        (!catalogResult.items || catalogResult.items.length === 0)
-      ) {
+      } else if (activeVipEntries.length === 1 && !peopleData[0] && (!catalogResult.items || catalogResult.items.length === 0)) {
         setFilter(activeVipEntries[0].filterKey, null);
         updatePageTitle();
         appEvents.emit("updateSidebarUI");
@@ -571,146 +637,74 @@ export async function loadAndRenderMovies(
     }
 
     let result = catalogResult;
-
     if (skeletonTimeout) clearTimeout(skeletonTimeout);
 
     if (result.aborted) {
       if (signal.aborted) return;
-      // Si la petición fue abortada externamente pero este signal sigue activo,
-      // reintentamos de forma transparente una vez antes de desistir
-      const retryResult = await fetchMovies(
-        activeFilters,
-        page,
-        fetchLimit,
-        signal,
-        shouldRequestCount,
-        fetchOffset
-      );
+      const retryResult = await fetchMovies(activeFilters, page, fetchLimit, signal, shouldRequestCount, fetchOffset);
       if (retryResult.aborted || signal.aborted) return;
       result = retryResult;
     }
 
     const { items: movies, total: returnedTotal } = result;
-
-    // Determinamos si el total ya es conocido con certeza:
-    // 1. Si la respuesta vino con total >= 0 (de caché o consulta con conteo).
-    // 2. Si estamos en página 1 y devolvió menos películas que el límite, el total es exactamente movies.length.
     let effectiveTotal = returnedTotal >= 0
       ? returnedTotal
       : (page === 1 && movies.length < fetchLimit ? movies.length : -1);
 
-    // Si aún no tenemos total exacto pero teníamos un total previamente conocido en la misma sesión y no cambió el filtro:
     if (effectiveTotal < 0 && currentKnownTotal > 0 && !isYearFilter && page > 1) {
       effectiveTotal = currentKnownTotal;
     }
 
-    // --- OPTIMIZACIÓN FILTRO DE AÑO ---
-    if (isYearFilter) {
-      const metrics = computeGridPaginationMetrics(effectiveTotal, basePageSize, confirmedHasVip);
-
-      // 1. Si el número total de películas CAMBIÓ o la página actual excede el límite de páginas (ej: estamos en pág 2 pero solo hay 1 página):
-      if ((effectiveTotal >= 0 && currentKnownTotal > 0 && effectiveTotal !== currentKnownTotal) || (effectiveTotal >= 0 && page > metrics.totalPages)) {
-        const p1Limit = (confirmedHasVip) ? firstPageLimit - 1 : firstPageLimit;
-        const p1Result = await fetchMovies(activeFilters, 1, p1Limit, signal, false, 0);
-        if (p1Result.aborted) return;
-
-        const p1Movies = p1Result.items || [];
-        setCurrentPage(1);
-
-        updateUrl({ replace: replaceHistory });
-
-        await updateDomWithResults(p1Movies, effectiveTotal, vipData, confirmedHasVip, p1Limit, 0);
-        const targetScroll = restoreScrollY !== null ? restoreScrollY : 0;
-        window.scrollTo({ top: targetScroll, behavior: "auto" });
-        return;
-      }
-
-      // 2. Si el total NO cambió y estamos dentro del rango de páginas, comprobamos si las películas a renderizar en la página actual son idénticas:
-      if (effectiveTotal >= 0 && currentKnownTotal > 0 && effectiveTotal === currentKnownTotal) {
-        let slotBudget: number = basePageSize;
-        if (page === metrics.totalPages) {
-          slotBudget = metrics.isOrphanPage ? basePageSize + metrics.lastPageSlots : metrics.lastPageSlots;
-        }
-        const currentLimit = (page === 1 && confirmedHasVip) ? slotBudget - 1 : slotBudget;
-        const moviesToRender = movies.length > currentLimit ? movies.slice(0, currentLimit) : movies;
-
-        const currentCardEls = Array.from(dom.gridContainer?.querySelectorAll<HTMLElement>('.movie-card') || []);
-        const currentCardIds = currentCardEls.map((el) => el.dataset.movieId || "").filter(Boolean);
-        const newCardIds = moviesToRender.map((m) => String(m.id));
-
-        const isIdenticalPage = currentCardIds.length === newCardIds.length &&
-          currentCardIds.every((id, idx) => id === newCardIds[idx]);
-
-        if (isIdenticalPage) {
-          // Ningún cambio en las fichas en pantalla: actualizamos estado y metadatos sin refrescar el grid ni hacer scroll
-          applyResolvedTotal(effectiveTotal, movies, confirmedHasVip, vipData);
-          updatePageTitle(movies);
-          return; // Salida limpia sin refresco del grid ni scroll
-        }
-      }
-    }
-
-    if (movies.length === 0 && page > 1 && effectiveTotal > 0) {
-      const metrics = computeGridPaginationMetrics(effectiveTotal, basePageSize, confirmedHasVip);
-      const targetPage = Math.min(page, Math.max(1, metrics.totalPages));
-      if (targetPage !== page) {
-        const targetOffset = confirmedHasVip ? ((targetPage - 1) * basePageSize) - 1 : (targetPage - 1) * basePageSize;
-        const targetLimit = basePageSize + 2;
-        const clampedResult = await fetchMovies(activeFilters, targetPage, targetLimit, signal, false, targetOffset);
-        if (clampedResult.aborted || signal.aborted) return;
-        setCurrentPage(targetPage);
-        updateUrl({ replace: true });
-        await updateDomWithResults(clampedResult.items || [], effectiveTotal, vipData, confirmedHasVip, targetLimit, targetOffset);
-        const targetScroll = restoreScrollY !== null ? restoreScrollY : 0;
-        window.scrollTo({ top: targetScroll, behavior: "auto" });
-        return;
-      }
+    if (
+      await tryHandleYearOrOutOfRangePage({
+        isYearFilter,
+        movies,
+        effectiveTotal,
+        currentKnownTotal,
+        page,
+        basePageSize,
+        firstPageLimit,
+        confirmedHasVip,
+        vipData,
+        activeFilters,
+        signal,
+        replaceHistory,
+        restoreScrollY,
+      })
+    ) {
+      return;
     }
 
     if (vipData && (vipData.type === "collection" || vipData.type === "studio")) {
       vipData.total = effectiveTotal;
     }
 
-    // Pinta la cuadrícula con efecto cascada (Camino crítico inmediato)
     await updateDomWithResults(movies, effectiveTotal, vipData, confirmedHasVip, fetchLimit, fetchOffset);
     syncActivePersonCollaborators(getActiveFilters(), unprunedPageMovies || movies, effectiveTotal, page);
-    const targetScroll = restoreScrollY !== null ? restoreScrollY : 0;
-    window.scrollTo({ top: targetScroll, behavior: "auto" });
+    applyRestoreScroll(restoreScrollY);
 
-    // --- CAMINO SECUNDARIO: Conteo en segundo plano (Post-Render Asíncrono no bloqueante) ---
-    // Si el total aún no ha sido resuelto (effectiveTotal < 0), lanzamos la consulta de conteo
-    // en segundo plano sin await, permitiendo que loadAndRenderMovies termine de inmediato
-    // y el bloque finally retire .is-fetching y aria-busy, liberando la interactividad del grid.
     if (effectiveTotal < 0 && !signal.aborted) {
-      fetchMovies(
-        activeFilters,
-        page,
-        fetchLimit,
-        signal,
-        true, // get_count = true
-        fetchOffset
-      ).then((countResult) => {
-        if (!signal.aborted && countResult.total >= 0) {
-          applyResolvedTotal(countResult.total, movies, confirmedHasVip, vipData);
-        }
-      }).catch((countError: unknown) => {
-        if (!isAbortError(countError, signal)) {
-          if (import.meta.env.DEV) console.error("Error en camino secundario de conteo:", countError);
-        }
-      });
+      fetchMovies(activeFilters, page, fetchLimit, signal, true, fetchOffset)
+        .then((countResult) => {
+          if (!signal.aborted && countResult.total >= 0) {
+            applyResolvedTotal(countResult.total, movies, confirmedHasVip, vipData);
+          }
+        })
+        .catch((countError: unknown) => {
+          if (!isAbortError(countError, signal) && import.meta.env.DEV) {
+            console.error("Error en camino secundario de conteo:", countError);
+          }
+        });
     }
-
   } catch (error: unknown) {
-    if (skeletonTimeout) clearTimeout(skeletonTimeout); // Asegurar limpieza en error
     if (isAbortError(error, signal)) return;
 
     const msg = getFriendlyErrorMessage(error);
     if (msg) showToast(msg, "error");
     renderErrorState(dom.gridContainer, dom.paginationContainer, msg || "Error desconocido");
-
-    // Re-lanzar para que sidebar.js pueda revertir filtros optimistas
     if (msg) throw new Error(msg);
   } finally {
+    if (skeletonTimeout) clearTimeout(skeletonTimeout);
     if (!signal.aborted) {
       document.body.classList.remove(CSS_CLASSES.IS_FETCHING);
       dom.gridContainer?.classList.remove(CSS_CLASSES.IS_FETCHING);

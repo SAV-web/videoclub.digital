@@ -18,7 +18,7 @@ import {
 
 import { fetchMovieById, getCachedPersonDetails, fetchPersonDetails } from "./api.js";
 import { prepareVipPersonCombine } from "./vipPerson.js";
-import { signOutCurrentUser, onAuthStateChange, hasStoredAuthSessionOrHash } from "./auth.js";
+import { signOutCurrentUser, onAuthStateChange, hasStoredAuthSessionOrHash } from "./authSession.js";
 
 import { getAppBasePath } from "./contracts.js";
 import { getAllLocalEntries, clearLocalStore } from "./localStore.js";
