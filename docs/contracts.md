@@ -71,8 +71,8 @@ $$\text{https://videoclub.digital/}\{\text{persona}\}\text{/}\{\text{género}\}\
    - `selection` y `studio` son mutuamente excluyentes entre sí (ambos compiten por la cabecera VIP destacada).
 2. **Piscinas Curadas Estáticas a 0 ms (Zero Network Discovery):**
    Los acordeones de sugerencias de directores y actores en el menú lateral se alimentan de listas estáticas normativas (`CURATED_DIRECTORS` y `CURATED_ACTORS`) en `src/shared/constants.ts` (100 cineastas mundiales consolidados). No se emiten consultas RPC de descubrimiento dinámico en la apertura del menú.
-3. **Tolerancia Diacrítica e Iniciales sin Punto:**
-   El motor de búsqueda y autocompletado normaliza las entradas retirando acentos y permitiendo búsquedas de nombres compuestos tanto con puntos como con espacios (`"j. j. abrams"` $\equiv$ `"j j abrams"`).
+3. **Tolerancia Diacrítica, Iniciales sin Punto y Ranking por Palabra en Autocompletado:**
+   El motor de búsqueda y autocompletado normaliza las entradas retirando acentos y permitiendo búsquedas de nombres compuestos tanto con puntos como con espacios (`"j. j. abrams"` $\equiv$ `"j j abrams"`). Las RPCs de sugerencias (`get_actor_suggestions` y `get_director_suggestions`) ordenan prioritariamente por nivel de coincidencia sobre palabras completas o prefijos de palabra (sin priorizar nombres de pila sobre apellidos) y, dentro de cada nivel, por número de obras en catálogo (`movie_count DESC`).
 4. **Recomendación Aleatoria Global ("Sorpréndeme"):**
    El botón `#play-button` ("Sorpréndeme") selecciona una obra aleatoria entre el total de resultados coincidentes con los filtros activos (`appState.totalMovies`). Si el resultado está pintado en la cuadrícula actual, ejecuta un *fast-path* a 0 ms con scroll y auto-apertura del modal. Si está en una página remota, realiza una consulta RPC ligera con offset aleatorio (`getMoviesPage({ page: randomPage, pageSize: 1 })`), abriendo inmediatamente la ficha sin vibraciones ni latencias intrusivas.
 

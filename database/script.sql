@@ -321,75 +321,156 @@ END $$;
 
 -- 5.4. Funciones RPC de Sugerencias y Autocompletado (SECURITY DEFINER)
 CREATE OR REPLACE FUNCTION public.get_actor_suggestions(search_term text)
-RETURNS TABLE(suggestion text) LANGUAGE sql STABLE PARALLEL SAFE SECURITY DEFINER
+RETURNS TABLE(suggestion text) LANGUAGE plpgsql STABLE PARALLEL SAFE SECURITY DEFINER
 SET search_path = pg_catalog, public, extensions, pg_temp AS $$
-    SELECT name FROM public.mv_actor_suggestions
-    WHERE search_term IS NOT NULL AND length(trim(search_term)) >= 2
-      AND (
-          name_norm LIKE '%' || public.unaccent_immutable(lower(search_term)) || '%'
-          OR (search_term LIKE '%-%' AND name_norm LIKE '%' || replace(public.unaccent_immutable(lower(search_term)), '-', ' ') || '%')
-          OR (name_norm LIKE '%.%' AND replace(replace(name_norm, '.', ' '), '  ', ' ') LIKE '%' || replace(public.unaccent_immutable(lower(search_term)), '.', ' ') || '%')
-          OR (name_norm LIKE '%.%' AND replace(name_norm, '.', '') LIKE '%' || replace(replace(public.unaccent_immutable(lower(search_term)), '.', ''), ' ', '') || '%')
-      )
-    ORDER BY 
-        CASE 
-            WHEN name_norm = public.unaccent_immutable(lower(search_term)) THEN 1
-            WHEN name_norm LIKE public.unaccent_immutable(lower(search_term)) || '%' THEN 2
-            WHEN name_norm LIKE '% ' || public.unaccent_immutable(lower(search_term)) || '%' THEN 3
+DECLARE
+    v_raw text := trim(COALESCE(search_term, ''));
+    v_nq text;
+    v_words text;
+    v_compact text;
+    v_like_nq text;
+    v_has_hyphen boolean;
+    v_has_compact boolean;
+    v_like_hyph text;
+    v_like_dot_sp text;
+    v_like_dot_cmp text;
+BEGIN
+    IF length(v_raw) < 2 THEN
+        RETURN;
+    END IF;
+
+    v_nq := public.unaccent_immutable(lower(v_raw));
+    v_words := trim(regexp_replace(replace(replace(v_nq, '.', ' '), '-', ' '), '\s+', ' ', 'g'));
+    v_compact := replace(replace(v_nq, '.', ''), ' ', '');
+    IF v_words = '' AND length(v_compact) < 2 THEN
+        RETURN;
+    END IF;
+
+    v_like_nq := '%' || v_nq || '%';
+    v_has_hyphen := v_raw LIKE '%-%';
+    v_has_compact := length(v_compact) >= 2;
+    v_like_hyph := '%' || replace(v_nq, '-', ' ') || '%';
+    v_like_dot_sp := '%' || replace(v_nq, '.', ' ') || '%';
+    v_like_dot_cmp := '%' || v_compact || '%';
+
+    RETURN QUERY
+    WITH matched AS (
+        SELECT m.name, m.name_norm, m.movie_count
+        FROM public.mv_actor_suggestions m
+        WHERE m.name_norm LIKE v_like_nq
+           OR (v_has_hyphen AND m.name_norm LIKE v_like_hyph)
+           OR (m.name_norm LIKE '%.%' AND replace(replace(m.name_norm, '.', ' '), '  ', ' ') LIKE v_like_dot_sp)
+           OR (v_has_compact AND m.name_norm LIKE '%.%' AND replace(m.name_norm, '.', '') LIKE v_like_dot_cmp)
+    )
+    SELECT matched.name
+    FROM matched
+    CROSS JOIN LATERAL (
+        SELECT trim(regexp_replace(replace(replace(matched.name_norm, '.', ' '), '-', ' '), '\s+', ' ', 'g')) AS words
+    ) cn
+    ORDER BY
+        CASE
+            WHEN matched.name_norm = v_nq THEN 1
+            WHEN v_words = '' THEN 4
+            WHEN cn.words = v_words THEN 1
+            WHEN (' ' || cn.words || ' ') LIKE ('% ' || v_words || ' %') THEN 2
+            WHEN (' ' || cn.words) LIKE ('% ' || v_words || '%') THEN 3
             ELSE 4
         END ASC,
-        movie_count DESC
+        matched.movie_count DESC,
+        matched.name ASC
     LIMIT 10;
+END;
 $$;
 
 CREATE OR REPLACE FUNCTION public.get_director_suggestions(search_term text)
-RETURNS TABLE(suggestion text) LANGUAGE sql STABLE PARALLEL SAFE SECURITY DEFINER
+RETURNS TABLE(suggestion text) LANGUAGE plpgsql STABLE PARALLEL SAFE SECURITY DEFINER
 SET search_path = pg_catalog, public, extensions, pg_temp AS $$
+DECLARE
+    v_raw text := trim(COALESCE(search_term, ''));
+    v_nq text;
+    v_words text;
+    v_compact text;
+    v_like_nq text;
+    v_has_hyphen boolean;
+    v_has_compact boolean;
+    v_like_hyph text;
+    v_like_dot_sp text;
+    v_like_dot_cmp text;
+BEGIN
+    IF length(v_raw) < 2 THEN
+        RETURN;
+    END IF;
+
+    v_nq := public.unaccent_immutable(lower(v_raw));
+    v_words := trim(regexp_replace(replace(replace(v_nq, '.', ' '), '-', ' '), '\s+', ' ', 'g'));
+    v_compact := replace(replace(v_nq, '.', ''), ' ', '');
+    IF v_words = '' AND length(v_compact) < 2 THEN
+        RETURN;
+    END IF;
+
+    v_like_nq := '%' || v_nq || '%';
+    v_has_hyphen := v_raw LIKE '%-%';
+    v_has_compact := length(v_compact) >= 2;
+    v_like_hyph := '%' || replace(v_nq, '-', ' ') || '%';
+    v_like_dot_sp := '%' || replace(v_nq, '.', ' ') || '%';
+    v_like_dot_cmp := '%' || v_compact || '%';
+
+    RETURN QUERY
     WITH direct_matches AS (
         -- 1. Coincidencia directa por el nombre del director o colectivo/dúo
-        SELECT 
-            d.name AS suggestion, 
+        SELECT
+            d.name AS suggestion,
             d.movie_count,
-            CASE 
-                WHEN d.name_norm LIKE public.unaccent_immutable(lower(search_term)) || '%' THEN 1
-                WHEN d.name_norm LIKE '% ' || public.unaccent_immutable(lower(search_term)) || '%' THEN 2
-                WHEN replace(d.name_norm, '.', ' ') LIKE public.unaccent_immutable(lower(search_term)) || '%' THEN 1
-                ELSE 3
-            END AS prefix_rank
+            CASE
+                WHEN d.name_norm = v_nq THEN 1
+                WHEN v_words = '' THEN 4
+                WHEN dn.words = v_words THEN 1
+                WHEN (' ' || dn.words || ' ') LIKE ('% ' || v_words || ' %') THEN 2
+                WHEN (' ' || dn.words) LIKE ('% ' || v_words || '%') THEN 3
+                ELSE 4
+            END AS match_rank
         FROM public.mv_director_suggestions d
-        WHERE search_term IS NOT NULL AND length(trim(search_term)) >= 2
-          AND (
-              d.name_norm LIKE '%' || public.unaccent_immutable(lower(search_term)) || '%'
-              OR (search_term LIKE '%-%' AND d.name_norm LIKE '%' || replace(public.unaccent_immutable(lower(search_term)), '-', ' ') || '%')
-              OR (d.name_norm LIKE '%.%' AND replace(replace(d.name_norm, '.', ' '), '  ', ' ') LIKE '%' || replace(public.unaccent_immutable(lower(search_term)), '.', ' ') || '%')
-              OR (d.name_norm LIKE '%.%' AND replace(d.name_norm, '.', '') LIKE '%' || replace(replace(public.unaccent_immutable(lower(search_term)), '.', ''), ' ', '') || '%')
-          )
+        CROSS JOIN LATERAL (
+            SELECT trim(regexp_replace(replace(replace(d.name_norm, '.', ' '), '-', ' '), '\s+', ' ', 'g')) AS words
+        ) dn
+        WHERE d.name_norm LIKE v_like_nq
+           OR (v_has_hyphen AND d.name_norm LIKE v_like_hyph)
+           OR (d.name_norm LIKE '%.%' AND replace(replace(d.name_norm, '.', ' '), '  ', ' ') LIKE v_like_dot_sp)
+           OR (v_has_compact AND d.name_norm LIKE '%.%' AND replace(d.name_norm, '.', '') LIKE v_like_dot_cmp)
     ),
     component_matches AS (
         -- 2. Sugerir el integrante y el nombre del colectivo/dúo en un solo escaneo
-        SELECT 
-            v.suggestion, 
+        SELECT
+            v.suggestion,
             d.movie_count,
-            CASE 
-                WHEN public.unaccent_immutable(lower(TRIM(comp.name))) LIKE public.unaccent_immutable(lower(search_term)) || '%' THEN 1
-                WHEN public.unaccent_immutable(lower(TRIM(comp.name))) LIKE '% ' || public.unaccent_immutable(lower(search_term)) || '%' THEN 2
-                WHEN replace(public.unaccent_immutable(lower(TRIM(comp.name))), '.', ' ') LIKE public.unaccent_immutable(lower(search_term)) || '%' THEN 1
-                ELSE 3
-            END AS prefix_rank
+            CASE
+                WHEN cn.comp_norm = v_nq THEN 1
+                WHEN v_words = '' THEN 4
+                WHEN cn.words = v_words THEN 1
+                WHEN (' ' || cn.words || ' ') LIKE ('% ' || v_words || ' %') THEN 2
+                WHEN (' ' || cn.words) LIKE ('% ' || v_words || '%') THEN 3
+                ELSE 4
+            END AS match_rank
         FROM public.mv_director_suggestions d
         CROSS JOIN LATERAL unnest(string_to_array(d.components, ',')) AS comp(name)
+        CROSS JOIN LATERAL (
+            SELECT
+                public.unaccent_immutable(lower(TRIM(comp.name))) AS comp_norm,
+                trim(regexp_replace(replace(replace(public.unaccent_immutable(lower(TRIM(comp.name))), '.', ' '), '-', ' '), '\s+', ' ', 'g')) AS words
+        ) cn
         CROSS JOIN LATERAL (VALUES (TRIM(comp.name)), (d.name)) AS v(suggestion)
-        WHERE search_term IS NOT NULL AND length(trim(search_term)) >= 2
-          AND d.components IS NOT NULL
+        WHERE d.components IS NOT NULL
           AND (
-              d.components_norm LIKE '%' || public.unaccent_immutable(lower(search_term)) || '%'
-              OR (search_term LIKE '%-%' AND d.components_norm LIKE '%' || replace(public.unaccent_immutable(lower(search_term)), '-', ' ') || '%')
-              OR (d.components_norm LIKE '%.%' AND replace(replace(d.components_norm, '.', ' '), '  ', ' ') LIKE '%' || replace(public.unaccent_immutable(lower(search_term)), '.', ' ') || '%')
+              d.components_norm LIKE v_like_nq
+              OR (v_has_hyphen AND d.components_norm LIKE v_like_hyph)
+              OR (d.components_norm LIKE '%.%' AND replace(replace(d.components_norm, '.', ' '), '  ', ' ') LIKE v_like_dot_sp)
+              OR (v_has_compact AND d.components_norm LIKE '%.%' AND replace(d.components_norm, '.', '') LIKE v_like_dot_cmp)
           )
           AND (
-              public.unaccent_immutable(lower(TRIM(comp.name))) LIKE '%' || public.unaccent_immutable(lower(search_term)) || '%'
-              OR (search_term LIKE '%-%' AND public.unaccent_immutable(lower(TRIM(comp.name))) LIKE '%' || replace(public.unaccent_immutable(lower(search_term)), '-', ' ') || '%')
-              OR (public.unaccent_immutable(lower(TRIM(comp.name))) LIKE '%.%' AND replace(replace(public.unaccent_immutable(lower(TRIM(comp.name))), '.', ' '), '  ', ' ') LIKE '%' || replace(public.unaccent_immutable(lower(search_term)), '.', ' ') || '%')
+              cn.comp_norm LIKE v_like_nq
+              OR (v_has_hyphen AND cn.comp_norm LIKE v_like_hyph)
+              OR (cn.comp_norm LIKE '%.%' AND replace(replace(cn.comp_norm, '.', ' '), '  ', ' ') LIKE v_like_dot_sp)
+              OR (v_has_compact AND cn.comp_norm LIKE '%.%' AND replace(cn.comp_norm, '.', '') LIKE v_like_dot_cmp)
           )
     ),
     all_matches AS (
@@ -397,11 +478,12 @@ SET search_path = pg_catalog, public, extensions, pg_temp AS $$
         UNION ALL
         SELECT * FROM component_matches
     )
-    SELECT suggestion
+    SELECT all_matches.suggestion
     FROM all_matches
-    GROUP BY suggestion
-    ORDER BY max(movie_count) DESC, min(prefix_rank) ASC, suggestion ASC
+    GROUP BY all_matches.suggestion
+    ORDER BY min(all_matches.match_rank) ASC, max(all_matches.movie_count) DESC, all_matches.suggestion ASC
     LIMIT 10;
+END;
 $$;
 
 CREATE OR REPLACE FUNCTION public.get_genre_suggestions(search_term text)
