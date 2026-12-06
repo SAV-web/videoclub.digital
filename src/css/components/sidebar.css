@@ -10,7 +10,7 @@
   display: flex; flex-direction: column; min-height: 100dvh;
   padding: var(--space-xl) var(--space-lg) calc(var(--space-lg) + env(safe-area-inset-bottom));
   padding-inline-end: calc(var(--space-lg) + 8px);
-  transition: padding 0.5s var(--ease-panel);
+  transition: padding 0.24s cubic-bezier(0.22, 1, 0.36, 1);
 
   @media (min-width: 769px) and (min-height: 501px) {
     height: 100%; padding-inline: var(--space-md);
@@ -32,7 +32,7 @@
   align-items: center;
   margin-bottom: var(--space-xl);
   text-align: center;
-  transition: margin-bottom 0.5s var(--ease-panel);
+  transition: margin-bottom 0.24s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .brand-link {
@@ -70,7 +70,7 @@
   width: 202px;
   height: auto;
   color: var(--color-text-primary);
-  transition: width 0.5s var(--ease-panel);
+  transition: width 0.24s cubic-bezier(0.22, 1, 0.36, 1);
 
   @media (min-width: 769px) and (min-height: 501px) {
     width: 162px;
@@ -201,10 +201,10 @@
   @media (hover: hover) and (pointer: fine) {
     &:hover {
       background-color: var(--color-bg);
-      color: var(--color-brand-gold, #d4a347);
+      color: var(--color-brand-gold-text, #8e6318);
     }
     &:hover .chevron-icon {
-      stroke: var(--color-brand-gold, #d4a347);
+      stroke: var(--color-brand-gold-text, #8e6318);
     }
   }
   &:active { transform: scale(0.99); transition-duration: 0.1s; }
@@ -233,7 +233,7 @@
     & svg { width: 24px; height: 24px; }
   }
 }
-.chevron-icon { stroke: var(--color-text-secondary); transition: transform var(--transition-duration-normal); }
+.chevron-icon { stroke: var(--color-text-secondary); transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1); }
 .collapsible-section.active .chevron-icon { transform: rotate(90deg); }
 
 .section-content {
@@ -261,8 +261,8 @@
   &:active { transform: scale(0.98); transition-duration: 0.1s; }
   @media (hover: hover) and (pointer: fine) {
     &:hover:not(.active) {
-      color: var(--color-brand-gold, #d4a347);
-      border-color: var(--color-brand-gold, #d4a347);
+      color: var(--color-brand-gold-text, #8e6318);
+      border-color: var(--color-brand-gold-text, #8e6318);
       transform: translateX(2px);
     }
     &:hover:active { transform: translateX(2px) scale(0.99); }
@@ -302,13 +302,13 @@
 
   .filter-link:hover &, .filter-link:focus-visible &, &:focus-visible {
     opacity: 1;
-    color: var(--color-brand-gold, #d4a347);
+    color: var(--color-brand-gold-text, #8e6318);
   }
   @media (hover: hover) and (pointer: fine) {
     &:hover {
       background-color: rgba(212, 163, 71, 0.15);
-      color: var(--color-brand-gold, #d4a347);
-      border-color: var(--color-brand-gold, #d4a347);
+      color: var(--color-brand-gold-text, #8e6318);
+      border-color: var(--color-brand-gold-text, #8e6318);
       transform: scale(1.15);
     }
     :where(html.dark-mode) &:hover {
@@ -351,15 +351,15 @@
   .sidebar-autocomplete-item:hover &,
   .sidebar-autocomplete-item.is-active &,
   &:focus-visible {
-    color: var(--color-brand-gold, #d4a347);
-    border-color: var(--color-brand-gold, #d4a347);
+    color: var(--color-brand-gold-text, #8e6318);
+    border-color: var(--color-brand-gold-text, #8e6318);
   }
 
   @media (hover: hover) and (pointer: fine) {
     &:hover {
       background-color: rgba(212, 163, 71, 0.16);
-      color: var(--color-brand-gold, #d4a347);
-      border-color: var(--color-brand-gold, #d4a347);
+      color: var(--color-brand-gold-text, #8e6318);
+      border-color: var(--color-brand-gold-text, #8e6318);
       transform: scale(1.14);
     }
     :where(html.dark-mode) &:hover {
@@ -373,7 +373,7 @@
     height: 26px;
     min-width: 26px;
     min-height: 26px;
-    color: var(--color-brand-gold, #d4a347);
+    color: var(--color-brand-gold-text, #8e6318);
   }
 
   &:focus-visible {
@@ -432,20 +432,20 @@
     background-color: var(--color-bg);
     color: var(--color-text-primary) !important;
     font-weight: 600;
-    border-color: var(--color-brand-gold, #d4a347);
+    border-color: var(--color-brand-gold-text, #8e6318);
   }
   &.is-active strong, &:hover strong {
-    color: var(--color-brand-gold, #d4a347) !important;
+    color: var(--color-brand-gold-text, #8e6318) !important;
   }
   :where(html.dark-mode) &.is-active,
   :where(html.dark-mode) &:hover {
     background-color: var(--color-surface-2);
     color: var(--color-text-primary) !important;
-    border-color: var(--color-brand-gold, #d4a347);
+    border-color: var(--color-brand-gold-text, #d4a347);
   }
   :where(html.dark-mode) &.is-active strong,
   :where(html.dark-mode) &:hover strong {
-    color: var(--color-brand-gold, #d4a347) !important;
+    color: var(--color-brand-gold-text, #d4a347) !important;
   }
   & strong {
     color: var(--color-accent);
@@ -636,14 +636,14 @@
 }
 .profile-button svg { width: 18px; height: 18px; flex-shrink: 0; }
 .profile-button:hover {
-  border-color: var(--color-brand-gold, #d4a347);
-  color: var(--color-brand-gold, #d4a347);
+  border-color: var(--color-brand-gold-text, #8e6318);
+  color: var(--color-brand-gold-text, #8e6318);
   transform: scale(1.03);
 }
 .profile-button:focus-visible {
   outline: none;
   box-shadow: 0 0 0 3px var(--color-focus, rgba(212, 163, 71, 0.35));
-  border-color: var(--color-brand-gold, #d4a347);
+  border-color: var(--color-brand-gold-text, #8e6318);
 }
 .profile-button:active {
   transform: scale(0.97);
@@ -654,8 +654,8 @@
   color: var(--color-text-primary);
 }
 :where(html.dark-mode) .profile-button:hover {
-  border-color: var(--color-brand-gold, #d4a347);
-  color: var(--color-brand-gold, #d4a347);
+  border-color: var(--color-brand-gold-text, #d4a347);
+  color: var(--color-brand-gold-text, #d4a347);
 }
 /* (Estilos contraídos de .profile-button consolidados en el bloque principal .sidebar-collapsed) */
 
@@ -696,7 +696,7 @@
   .filter-link--icon:hover:not(.active),
   .filter-link--studio:hover:not(.active) {
     transform: none;
-    border-color: var(--color-brand-gold, #d4a347);
+    border-color: var(--color-brand-gold-text, #8e6318);
   }
   .filter-link--icon:hover:active,
   .filter-link--studio:hover:active {
@@ -714,11 +714,11 @@
 
 :is(.filter-link--studio, .filter-link--icon).active {
   background-color: transparent !important;
-  border: 2px solid var(--color-brand-gold, #d4a347) !important;
-  border-left: 2px solid var(--color-brand-gold, #d4a347) !important;
+  border: 2px solid var(--color-brand-gold-text, #8e6318) !important;
+  border-left: 2px solid var(--color-brand-gold-text, #8e6318) !important;
   padding: 4px 2px;
   color: var(--color-text-primary);
-  box-shadow: 0 0 8px rgba(var(--color-brand-gold-rgb, 212, 163, 71), 0.35);
+  box-shadow: 0 0 8px rgba(var(--color-brand-gold-text-rgb, 142, 99, 24), 0.28);
 }
 :where(html.dark-mode) :is(.filter-link--studio, .filter-link--icon).active {
   background-color: transparent !important;
@@ -800,7 +800,7 @@
   margin: 0 auto;
 }
 
-/* Variante Bento Grid de .filter-link */
+/* Variante Bento Grid de .filter-link (tinte suave en reposo, sin muro de bordes) */
 .bento-grid .filter-link {
   width: 100%;
   min-height: 36px;
@@ -810,10 +810,10 @@
   font-size: var(--font-size-xs);
   line-height: 1.15;
   font-weight: var(--font-weight-semibold);
-  border: 1.5px solid var(--color-border);
+  border: 1.5px solid var(--color-border-soft, rgba(0, 0, 0, 0.07));
   border-radius: var(--radius-md);
-  background-color: var(--color-surface);
-  box-shadow: var(--shadow-sm);
+  background-color: rgba(var(--color-accent-rgb), 0.045);
+  box-shadow: none;
   transition: transform 0.1s, background-color 0.2s, border-color 0.2s, color 0.2s, box-shadow 0.2s;
 
   &:active {
@@ -848,16 +848,17 @@
 
 @media (hover: hover) and (pointer: fine) {
   .bento-grid .filter-link:hover:not(.active):not(.is-excluded) {
-    border-color: var(--color-brand-gold, #d4a347);
-    color: var(--color-brand-gold, #d4a347);
+    background-color: var(--color-surface);
+    border-color: var(--color-brand-gold-text, #8e6318);
+    color: var(--color-brand-gold-text, #8e6318);
     transform: none;
   }
   .bento-input:hover {
-    border-color: var(--color-brand-gold, #d4a347);
+    border-color: var(--color-brand-gold-text, #8e6318);
   }
   .bento-input:focus:hover {
-    border-color: var(--color-brand-gold, #d4a347);
-    box-shadow: 0 0 0 2px rgba(212, 163, 71, 0.2);
+    border-color: var(--color-brand-gold-text, #8e6318);
+    box-shadow: 0 0 0 2px rgba(var(--color-brand-gold-text-rgb, 142, 99, 24), 0.2);
   }
 }
 
@@ -878,7 +879,19 @@
   padding-left: var(--space-xs);
 }
 
-:where(html.dark-mode) :is(.bento-grid .filter-link, .bento-input) {
+:where(html.dark-mode) .bento-grid .filter-link {
+  background-color: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.08);
+  color: var(--color-text-primary);
+}
+@media (hover: hover) and (pointer: fine) {
+  :where(html.dark-mode) .bento-grid .filter-link:hover:not(.active):not(.is-excluded) {
+    background-color: rgba(255, 255, 255, 0.08);
+    border-color: var(--color-brand-gold-text, #d4a347);
+    color: var(--color-brand-gold-text, #d4a347);
+  }
+}
+:where(html.dark-mode) .bento-input {
   background-color: rgba(255, 255, 255, 0.03);
   border-color: var(--color-border);
   color: var(--color-text-primary);
@@ -925,19 +938,19 @@
   color: var(--color-text-secondary);
 }
 .bento-grid .filter-link:hover .exclude-filter-btn {
-  color: var(--color-brand-gold, #d4a347);
+  color: var(--color-brand-gold-text, #8e6318);
 }
 @media (hover: hover) and (pointer: fine) {
   .bento-grid .exclude-filter-btn:hover {
     background-color: rgba(212, 163, 71, 0.15);
-    color: var(--color-brand-gold, #d4a347);
-    border-color: var(--color-brand-gold, #d4a347);
+    color: var(--color-brand-gold-text, #8e6318);
+    border-color: var(--color-brand-gold-text, #8e6318);
     transform: scale(1.15);
   }
   :where(html.dark-mode) .bento-grid .exclude-filter-btn:hover {
     background-color: rgba(212, 163, 71, 0.2);
-    color: var(--color-brand-gold, #d4a347);
-    border-color: var(--color-brand-gold, #d4a347);
+    color: var(--color-brand-gold-text, #d4a347);
+    border-color: var(--color-brand-gold-text, #d4a347);
   }
 }
 
@@ -969,7 +982,7 @@
 
 .sidebar-filter-form:hover .sidebar-input-icon--idle,
 .sidebar-filter-form:focus-within .sidebar-input-icon--idle {
-  color: var(--color-brand-gold, #d4a347);
+  color: var(--color-brand-gold-text, #8e6318);
   opacity: 0.95;
 }
 
@@ -986,7 +999,7 @@
 }
 
 .sidebar-input-clear:hover {
-  color: var(--color-brand-gold, #d4a347);
+  color: var(--color-brand-gold-text, #8e6318);
   transform: translateY(-50%) scale(1.15);
 }
 

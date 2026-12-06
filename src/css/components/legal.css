@@ -257,6 +257,7 @@
     color: var(--color-accent);
     text-decoration: underline;
     text-underline-offset: 2px;
+    overflow-wrap: anywhere;
     transition: color var(--duration-fast);
 
     &:hover {
@@ -278,6 +279,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-xs);
+  min-width: 0;
   padding: var(--space-md);
   margin: var(--space-md) 0;
   background-color: var(--color-surface-1);
@@ -292,9 +294,12 @@
 }
 
 .legal-contact-link {
-  font-family: var(--font-mono, monospace);
-  font-size: var(--font-size-md);
+  font-family: inherit;
+  font-size: clamp(0.92rem, 3.8vw, var(--font-size-md));
   font-weight: var(--font-weight-bold);
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+  max-width: 100%;
   color: var(--color-accent) !important;
   text-decoration: none !important;
 

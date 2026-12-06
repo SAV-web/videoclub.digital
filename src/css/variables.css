@@ -83,6 +83,9 @@
   /* Color de Marca (Punto dorado del logo videoclub.digital #d4a347) */
   --color-brand-gold: #d4a347;
   --color-brand-gold-rgb: 212, 163, 71;
+  /* Dorado accesible para texto, iconos finos y bordes interactivos (5.32:1 en #fff, 4.61:1 en #eceff2) */
+  --color-brand-gold-text: #8e6318;
+  --color-brand-gold-text-rgb: 142, 99, 24;
 
   /* Dorado de valoración de usuario (estrellas activas) y favoritos */
   --color-star-gold: var(--color-brand-gold);
@@ -106,8 +109,8 @@
   --profile-btn-border-hover: #b0bec5;
   --profile-shadow: 0 20px 50px rgba(0, 0, 0, 0.18), 0 0 0 1px rgba(0, 0, 0, 0.06);
 
-  --profile-accent: #9e7123; /* Dorado bronce profundo (ratio 4.58:1 WCAG AA sobre blanco) */
-  --profile-accent-rgb: 158, 113, 35;
+  --profile-accent: var(--color-brand-gold-text);
+  --profile-accent-rgb: var(--color-brand-gold-text-rgb);
   --profile-success: #10b981;
   --profile-warning: #f59e0b;
 
@@ -237,6 +240,8 @@ html.dark-mode {
   --profile-btn-border-hover: rgba(255, 255, 255, 0.25);
   --profile-shadow: 0 24px 64px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.05);
   --profile-danger-text: #fca5a5;
-  --profile-accent: var(--color-brand-gold, #d4a347);
-  --profile-accent-rgb: var(--color-brand-gold-rgb, 212, 163, 71);
+  --color-brand-gold-text: var(--color-brand-gold);
+  --color-brand-gold-text-rgb: var(--color-brand-gold-rgb);
+  --profile-accent: var(--color-brand-gold-text);
+  --profile-accent-rgb: var(--color-brand-gold-text-rgb);
 }

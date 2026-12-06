@@ -38,21 +38,21 @@
   transform: translateX(-100%); touch-action: pan-y;
   contain: layout style; will-change: transform;
   /* En móvil animamos Transform (GPU) porque ancho/flex reventarían el rendimiento */
-  transition: transform 0.5s var(--ease-smooth-out), background-color var(--duration-normal), border-color var(--duration-normal);
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.2s ease-out, border-color 0.2s ease-out;
   
   &::-webkit-scrollbar { width: 14px; }
   &::-webkit-scrollbar-track { background: transparent; }
   &::-webkit-scrollbar-thumb { background-color: var(--color-text-tertiary); border-radius: 20px; border: 3px solid transparent; background-clip: content-box; }
 
   /* Oculto por defecto para poder animarlo al abrir */
-  & .logo-area, & .sidebar-static-filters, & .sidebar-scrollable-filters, & .profile-container { opacity: 0; visibility: hidden; transition: opacity 0.2s ease-out, visibility 0s linear 0.2s; }
+  & .logo-area, & .sidebar-static-filters, & .sidebar-scrollable-filters, & .profile-container { opacity: 0; visibility: hidden; transition: opacity 0.16s ease-out, visibility 0s linear 0.16s; }
   & .play-button-container { display: none; flex-direction: column; gap: var(--space-md); margin-top: var(--space-xs); }
 }
 
 /* Menú Abierto en Móvil */
 body.sidebar-is-open .sidebar {
   transform: translateX(0);
-  & .logo-area, & .sidebar-static-filters, & .sidebar-scrollable-filters, & .profile-container { opacity: 1; visibility: visible; transition: opacity 0.3s ease-in-out 0.15s, visibility 0s linear 0s; }
+  & .logo-area, & .sidebar-static-filters, & .sidebar-scrollable-filters, & .profile-container { opacity: 1; visibility: visible; transition: opacity 0.2s cubic-bezier(0.22, 1, 0.36, 1) 0.05s, visibility 0s linear 0s; }
   & .play-button-container { display: flex; flex-direction: row; margin-top: 0; }
 }
 
@@ -60,7 +60,7 @@ body.sidebar-is-open .sidebar {
 @media (min-width: 769px) and (min-height: 501px) {
   .sidebar {
     position: sticky; transform: none; width: 200px; flex-basis: 200px; overflow: hidden;
-    transition: width 0.5s var(--ease-smooth-out), flex-basis 0.5s var(--ease-smooth-out), background-color var(--duration-normal), border-color var(--duration-normal);
+    transition: width 0.24s cubic-bezier(0.22, 1, 0.36, 1), flex-basis 0.24s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.2s ease-out, border-color 0.2s ease-out;
     
     & .logo-area, & .sidebar-static-filters, & .sidebar-scrollable-filters, & .profile-container { opacity: 1; visibility: visible; transition: none; }
     & .play-button-container { display: flex; flex-direction: row; gap: var(--space-xxs); margin-top: 0; margin-bottom: var(--space-lg); }
@@ -81,7 +81,7 @@ body.sidebar-is-open .sidebar {
   display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: var(--space-xs);
   position: sticky; top: 0; inset-inline: 0; z-index: var(--z-index-header);
   padding: calc(var(--space-xs) + env(safe-area-inset-top)) var(--space-xs) var(--space-xs);
-  transition: padding 0.5s var(--ease-smooth-out), gap 0.5s var(--ease-smooth-out), background-color var(--duration-normal), border-color var(--duration-normal);
+  transition: padding 0.22s cubic-bezier(0.22, 1, 0.36, 1), gap 0.22s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.2s ease-out, border-color 0.2s ease-out;
 
   @media (min-width: 769px) and (min-height: 501px) {
     padding: var(--space-lg); gap: var(--space-md) var(--space-lg);
@@ -97,7 +97,7 @@ body.sidebar-is-open .sidebar {
   }
 }
 
-.header-pagination-group { display: flex; gap: 2px; }
+.header-pagination-group { display: inline-flex; gap: 0; }
 
 /* --- 4. HERO INTRO LANDPAGE --- */
 .landing-hero {
@@ -311,11 +311,11 @@ html:not(.dark-mode) .landing-hero-title {
 
 @keyframes card-enter-animation { from { opacity: 0; transform: translateY(20px) scale(0.98); } to { opacity: 1; transform: translateY(0) scale(1); } }
 
-::view-transition-old(root), ::view-transition-new(root) { animation-duration: 0.25s; animation-timing-function: ease-in-out; }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: 0.2s; animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1); }
 ::view-transition-old(root) { animation-name: fade-out; }
 ::view-transition-new(root) { animation-name: fade-in; }
 ::view-transition-group(main-header) { z-index: 100; }
-::view-transition-group(movie-*) { animation-duration: 0.5s; animation-timing-function: ease; }
+::view-transition-group(movie-*) { animation-duration: 0.24s; animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1); }
 ::view-transition-new(movie-*) { animation-name: card-enter-animation; }
 ::view-transition-old(movie-*) { animation-name: fade-out; }
 
