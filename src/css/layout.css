@@ -60,7 +60,7 @@ body.sidebar-is-open .sidebar {
 @media (min-width: 769px) and (min-height: 501px) {
   .sidebar {
     position: sticky; transform: none; width: 200px; flex-basis: 200px; overflow: hidden;
-    transition: width 0.24s cubic-bezier(0.22, 1, 0.36, 1), flex-basis 0.24s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.2s ease-out, border-color 0.2s ease-out;
+    transition: background-color 0.2s ease-out, border-color 0.2s ease-out;
     
     & .logo-area, & .sidebar-static-filters, & .sidebar-scrollable-filters, & .profile-container { opacity: 1; visibility: visible; transition: none; }
     & .play-button-container { display: flex; flex-direction: row; gap: var(--space-xxs); margin-top: 0; margin-bottom: var(--space-lg); }
@@ -81,7 +81,7 @@ body.sidebar-is-open .sidebar {
   display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: var(--space-xs);
   position: sticky; top: 0; inset-inline: 0; z-index: var(--z-index-header);
   padding: calc(var(--space-xs) + env(safe-area-inset-top)) var(--space-xs) var(--space-xs);
-  transition: padding 0.22s cubic-bezier(0.22, 1, 0.36, 1), gap 0.22s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.2s ease-out, border-color 0.2s ease-out;
+  transition: background-color 0.2s ease-out, border-color 0.2s ease-out;
 
   @media (min-width: 769px) and (min-height: 501px) {
     padding: var(--space-lg); gap: var(--space-md) var(--space-lg);

@@ -9,7 +9,7 @@
 
 import { CONFIG, IGNORED_ACTORS_SET, TEXT_FILTER_KEYS } from "./constants.js";
 import { LRUCache } from "lru-cache";
-import { createAbortableRequest, mapMoviePayload, normalizeText, parseYearRangeRaw } from "./utils.js";
+import { assignMappedMovieFields, createAbortableRequest, normalizeText, parseYearRangeRaw } from "./utils.js";
 
 import { getUserDataForMovie, updateUserDataForMovie, getAllUserMovieData, setUserMovieData, appEvents } from "./state.js";
 import {
@@ -172,8 +172,11 @@ export function shapeRawMovieRow(mRaw: unknown): Movie {
   const fallbackSlug = m.title ? `${toSlug(String(m.title))}${m.year ? `-${m.year}` : ""}` : "";
   const slug = (typeof m.slug === "string" && m.slug.length > 0) ? m.slug : fallbackSlug;
 
-  const item: Record<string, unknown> = {
-    ...m,
+  // Destructuring evita `delete` posterior sobre el objeto retornado y preserva la hidden class en V8
+  const { countries: rawCountries, user_movie_entries: _rawEntries, ...rest } = m;
+
+  return {
+    ...rest,
     slug,
     genres: (m.genres || m.genres_list || null),
     directors: (m.directors || m.directors_list || null),
@@ -184,16 +187,20 @@ export function shapeRawMovieRow(mRaw: unknown): Movie {
     original_title: m.original_title || m.title || null,
     year_end: isSeries ? m.year_end : null,
     episodes: isSeries ? m.episodes : null,
-    country: m.countries?.name || m.country || null,
-    country_code: m.countries?.code || m.country_code || null,
+    country: rawCountries?.name || m.country || null,
+    country_code: rawCountries?.code || m.country_code || null,
     last_synced_at: typeof m.last_synced_at === "number"
       ? m.last_synced_at
       : (m.last_synced_at ? Math.floor(new Date(m.last_synced_at).getTime() / 1000) : 0)
-  };
+  } as unknown as Movie;
+}
 
-  delete item.countries;
-  delete item.user_movie_entries;
-  return item as unknown as Movie;
+/**
+ * Normaliza y mapea una fila cruda a MappedMovie en una sola asignación de objeto (sin doble clonado).
+ */
+function shapeAndMapRawMovieRow(mRaw: unknown): MappedMovie {
+  const shaped = shapeRawMovieRow(mRaw);
+  return assignMappedMovieFields(shaped as unknown as Record<string, unknown>, shaped);
 }
 
 
@@ -305,7 +312,7 @@ export async function getLocalMyListResponse(
     for (const id of targetIds) {
       const rawMovie = cachedMap.get(id);
       if (rawMovie) {
-        availableMovies.push(mapMoviePayload(shapeRawMovieRow(rawMovie)));
+        availableMovies.push(shapeAndMapRawMovieRow(rawMovie));
       }
     }
 
@@ -446,7 +453,7 @@ export function revalidateMyListInBackground(
 
       if (error || !data) return;
 
-      const remoteItems = (data || []).map(mRaw => mapMoviePayload(shapeRawMovieRow(mRaw)));
+      const remoteItems = (data || []).map(shapeAndMapRawMovieRow);
       if (remoteItems.length > 0) {
         saveCachedMovies(remoteItems).catch(() => {});
       }
@@ -672,7 +679,7 @@ export function fetchMovies(
             throw toAppError(error, ERROR_CODES.DATABASE, "No se pudo cargar tu lista.");
           }
 
-          const items = (data || []).map(mRaw => mapMoviePayload(shapeRawMovieRow(mRaw)));
+          const items = (data || []).map(shapeAndMapRawMovieRow);
 
           if (items.length > 0) {
             saveCachedMovies(items).catch(() => {});
@@ -730,8 +737,7 @@ export function fetchMovies(
       }
 
       const rpcData = data as { items?: unknown[]; total?: number } | null | undefined;
-      const rawItems = (rpcData?.items || []).map((mRaw: unknown) => shapeRawMovieRow(mRaw));
-      const result = normalizeMoviesResponse({ total: rpcData?.total ?? -1, items: rawItems }, mapMoviePayload);
+      const result = normalizeMoviesResponse({ total: rpcData?.total ?? -1, items: rpcData?.items }, shapeAndMapRawMovieRow);
 
       if (!signal?.aborted) {
         // Si ya hay un total real guardado en la caché y la consulta actual devolvió total=-1, preservamos el conteo previo
@@ -971,7 +977,7 @@ export async function fetchMovieById(id: number | string): Promise<MappedMovie |
       .maybeSingle();
 
     if (error || !data) return null;
-    return mapMoviePayload(shapeRawMovieRow(data));
+    return shapeAndMapRawMovieRow(data);
   } catch {
     return null;
   }

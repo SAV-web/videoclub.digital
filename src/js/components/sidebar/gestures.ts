@@ -1,5 +1,5 @@
 import { CONFIG, CSS_CLASSES, ICONS } from "../../constants.js";
-import { debounce, triggerHapticFeedback, triggerPopAnimation, executeViewTransition, LocalStore } from "../../utils.js";
+import { debounce, triggerHapticFeedback, triggerPopAnimation, LocalStore } from "../../utils.js";
 import { getCurrentPage, appEvents } from "../../state.js";
 import { unflipAllCards } from "../card/index.js";
 import { closeModal } from "../modal.js";
@@ -214,7 +214,9 @@ function handleTouchEnd(e: TouchEvent): void {
 
 export function initTouchGestures(): void {
   if (!dom.sidebar) return;
-  updateDrawerWidth();
+  if (isMobileLayout()) {
+    updateDrawerWidth();
+  }
   const tStart = handleTouchStart as EventListener;
   const tEnd = handleTouchEnd as EventListener;
   document.addEventListener("touchstart", tStart, { passive: true });
@@ -309,10 +311,11 @@ export function toggleRotationMode(forceState: boolean | null = null): void {
     updateRotationButtonUI(shouldDisable);
     LocalStore.set("rotationState", shouldDisable ? "disabled" : "enabled");
 
-    loadAndRenderMovies(newPage, { forceSkeleton: true });
+    // Aprovechar gridViewCache e In-Flight Stale Grid evita congelar la página con startViewTransition y borrado con skeletons
+    loadAndRenderMovies(newPage, { allowViewCache: true });
   };
 
-  executeViewTransition(updateState);
+  updateState();
 
   triggerPopAnimation(button);
 }

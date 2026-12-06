@@ -3,7 +3,7 @@ import { formatRuntime, createElement, triggerHapticFeedback, renderCountryFlag,
 import { getUserDataForMovie, updateUserDataForMovie, appEvents, getActiveFilters } from "../../state.js";
 import { saveLocalEntryWithMovie } from "../../localStore.js";
 import { scheduleSync } from "../../syncManager.js";
-import { showToast, areInteractionsLocked, lockGlobalInteractions } from "../../ui.js";
+import { showToast, areInteractionsLocked } from "../../ui.js";
 import { handleRatingClick, updateRatingUI, setupCardRatings, resolveRatingMutationOnWatchlist } from "../rating.js";
 import { normalizeMovieId } from "../../contracts.js";
 import { preserveHyphenatedWords } from "../../../shared/formatters.js";
@@ -41,6 +41,7 @@ const CARD_TITLE_THRESHOLDS: Array<[number, string]> = [
 
 // Cachear templates bajo demanda (Lazy Getters) para asegurar reentrancia y evitar nulls en cold boots
 let cardTemplate: HTMLTemplateElement | null = null;
+let cardBackTemplate: HTMLTemplateElement | null = null;
 let personTemplate: HTMLTemplateElement | null = null;
 let collectionTemplate: HTMLTemplateElement | null = null;
 
@@ -49,6 +50,13 @@ function getCardTemplate(): HTMLTemplateElement | null {
     cardTemplate = document.querySelector(SELECTORS.MOVIE_CARD_TEMPLATE) as HTMLTemplateElement | null;
   }
   return cardTemplate;
+}
+
+function getCardBackTemplate(): HTMLTemplateElement | null {
+  if (!cardBackTemplate && typeof document !== "undefined") {
+    cardBackTemplate = document.querySelector(SELECTORS.MOVIE_CARD_BACK_TEMPLATE) as HTMLTemplateElement | null;
+  }
+  return cardBackTemplate;
 }
 
 function getPersonTemplate(): HTMLTemplateElement | null {
@@ -70,8 +78,10 @@ const mobileQuery = typeof window !== "undefined" ? window.matchMedia("(max-widt
 const isMobileViewport = (): boolean => mobileQuery ? mobileQuery.matches : false;
 
 const MAX_PREFETCH_LINKS = 4;
-const HOVER_DELAY = 1000;
+const HOVER_DELAY = 320;
 export const INTERACTIVE_SELECTOR = ".card-rating-block, .card-revert-btn, .front-director-info, .actors-expand-btn, a[href]";
+
+let pendingModalOpenSeq = 0;
 
 export async function loadAndOpenModal(cardElement: MovieCardElement): Promise<void> {
   if (cardElement.classList.contains('collection-card')) return;
@@ -79,8 +89,9 @@ export async function loadAndOpenModal(cardElement: MovieCardElement): Promise<v
     const personData = cardElement.movieData as PersonDetails | undefined;
     if (!personData?.biography || !personData.biography.trim()) return;
   }
-  lockGlobalInteractions(500);
+  const openSeq = ++pendingModalOpenSeq;
   const { openModal } = await import("../modal.js");
+  if (openSeq !== pendingModalOpenSeq) return;
   openModal(cardElement);
 }
 
@@ -126,12 +137,16 @@ export function unflipAllCards(): void {
     document.querySelectorAll<HTMLElement>(".flip-card-inner.is-flipped").forEach((inner) => {
       inner.classList.remove("is-flipped");
       const parentCard = inner.closest<MovieCardElement>(".movie-card");
-      if (parentCard) resetCardBackState(parentCard);
+      if (parentCard) {
+        parentCard.classList.remove("is-flipped");
+        resetCardBackState(parentCard);
+      }
     });
   }
 
   const flipped = getFlippedCard();
   if (flipped) {
+    flipped.classList.remove("is-flipped");
     resetCardBackState(flipped);
     setFlippedCard(null);
     document.removeEventListener("click", handleDocumentClick);
@@ -222,6 +237,8 @@ export function startFlipTimer(cardElement: MovieCardElement): void {
   setHoverTimeout(setTimeout(() => {
     if (currentGen !== getCardGeneration()) return;
     if (getHoveredCard() === cardElement) {
+      // Hidratar la trasera justo al confirmar intención de pausa (>320ms) evita clonar nodos en barridos rápidos
+      ensureCardBackHydrated(cardElement);
       cardElement.classList.add("is-hovered");
       prefetchCardResources(cardElement);
     }
@@ -240,8 +257,13 @@ export const handleSingleTap = (cardElement: MovieCardElement): void => {
     unflipAllCards();
   }
 
+  if (!isFlipped) {
+    ensureCardBackHydrated(cardElement);
+  }
+
   triggerHapticFeedback("light");
   inner.classList.toggle("is-flipped");
+  cardElement.classList.toggle("is-flipped", !isFlipped);
   // En tap táctil de móvil/tablet NO se descarga el póster.
   // Solo precargamos bajo demanda la lógica JS del modal si el usuario aún no la tiene.
   import("../modal.js");
@@ -556,7 +578,7 @@ export function handleCardClick(this: MovieCardElement | void, event: MouseEvent
 export function populateCard(card: MovieCardElement, movie: MappedMovie, index: number): void {
   const front = card.querySelector<HTMLElement>('.movie-summary');
   const back = card.querySelector<HTMLElement>('.flip-card-back');
-  if (!front || !back) return;
+  if (!front) return;
 
   // --- IMAGEN ---
   const img = card.querySelector<HTMLImageElement>("img");
@@ -564,6 +586,20 @@ export function populateCard(card: MovieCardElement, movie: MappedMovie, index: 
 
   const posterUrl = movie.posterUrl || getPosterUrl(movie.slug);
   img.alt = `Póster de ${movie.title}`;
+
+  const overlayGuard = card.querySelector<HTMLElement>(".poster-overlay-guard");
+  if (overlayGuard && !card.classList.contains("collection-card") && !card.classList.contains("person-card")) {
+    const isWall = typeof document !== "undefined" && document.body?.classList?.contains(CSS_CLASSES.ROTATION_DISABLED);
+    if (isWall) {
+      overlayGuard.setAttribute("role", "button");
+      overlayGuard.setAttribute("tabindex", "0");
+      overlayGuard.setAttribute("aria-label", `Abrir ficha de ${movie.title}`);
+    } else {
+      overlayGuard.removeAttribute("role");
+      overlayGuard.removeAttribute("tabindex");
+      overlayGuard.removeAttribute("aria-label");
+    }
+  }
 
   // Uniformidad visual LQIP idéntica a SEO: background-image con ThumbHash inmediato
   if (movie.thumbhash_st) {
@@ -662,7 +698,6 @@ export function populateCard(card: MovieCardElement, movie: MappedMovie, index: 
   }
 
   // Año y País
-  const isSeries = movie.isSeries;
   const yearContainer = front.querySelector<HTMLElement>(SELECTORS.YEAR);
   if (yearContainer) {
     yearContainer.textContent = "";
@@ -701,6 +736,51 @@ export function populateCard(card: MovieCardElement, movie: MappedMovie, index: 
     wallRatingEl.textContent = movie.avg_rating ? movie.avg_rating.toFixed(1) : "";
   }
 
+  if (back) {
+    populateMovieBack(back, movie);
+  }
+}
+
+/**
+ * Hidrata bajo demanda los nodos de la cara trasera (.flip-card-back) de una tarjeta de película
+ * solo cuando el usuario va a voltearla (hover/tap/onboarding), evitando miles de nodos DOM ociosos.
+ */
+export function ensureCardBackHydrated(card: MovieCardElement): HTMLElement | null {
+  if (
+    !card ||
+    card.classList.contains('collection-card') ||
+    card.classList.contains('person-card') ||
+    card.classList.contains('is-quick-view')
+  ) {
+    return card?.querySelector<HTMLElement>('.flip-card-back') || null;
+  }
+
+  const existing = card.querySelector<HTMLElement>('.flip-card-back');
+  if (existing) return existing;
+
+  if (typeof document !== "undefined" && document.body?.classList.contains(CSS_CLASSES.ROTATION_DISABLED)) {
+    return null;
+  }
+
+  const inner = card.querySelector<HTMLElement>('.flip-card-inner');
+  const backTpl = getCardBackTemplate();
+  const movie = card.movieData as MappedMovie | undefined;
+  if (!inner || !backTpl || !movie || ("isPerson" in movie && movie.isPerson)) {
+    return null;
+  }
+
+  const backFragment = backTpl.content.cloneNode(true) as DocumentFragment;
+  const back = backFragment.querySelector<HTMLElement>('.flip-card-back');
+  if (!back) return null;
+
+  inner.appendChild(backFragment);
+  populateMovieBack(back, movie);
+  updateCardUI(card);
+  return back;
+}
+
+function populateMovieBack(back: HTMLElement, movie: MappedMovie): void {
+  const isSeries = movie.isSeries;
   // --- BACK ---
   const origWrap = back.querySelector<HTMLElement>('.back-original-title-wrapper');
   if (origWrap) {
@@ -902,7 +982,9 @@ export function updateCardUI(card: MovieCardElement): void {
     noteBtn.hidden = hasNote || isActivelyEditing;
   }
 
-  adjustQuickViewNoteHeight(card);
+  if (card.classList.contains("is-quick-view") || (noteWrapper && !noteWrapper.hidden)) {
+    adjustQuickViewNoteHeight(card);
+  }
 }
 
 export function createCardElement(movie: MappedMovie, index: number): DocumentFragment {

@@ -10,13 +10,12 @@
 import {
   openAccessibleModal,
   closeAccessibleModal,
-  lockGlobalInteractions,
   areInteractionsLocked,
   pushModalHistoryState,
   popModalHistoryState,
 } from "../ui.js";
 import { unflipAllCards, adjustQuickViewNoteHeight } from "./card/index.js";
-import { executeViewTransition, mapMoviePayload } from "../utils.js";
+import { mapMoviePayload } from "../utils.js";
 import { CSS_CLASSES } from "../constants.js";
 import type { Movie, MappedMovie, MovieCardElement } from "../types.js";
 
@@ -55,29 +54,92 @@ const getDom = (): ModalDom => {
  */
 const resetModalTransform = (): void => {
   const { modal } = getDom();
-  if (modal) modal.style.transform = "";
+  if (!modal) return;
+  const previousTransform = modal.style.transform;
+  modal.style.transform = "";
+  modal.style.translate = "";
+  modal.style.scale = "";
+  modal.style.opacity = "";
+
+  if (
+    previousTransform &&
+    modal.classList.contains("is-visible") &&
+    !isClosingModalInProgress &&
+    !prefersReducedMotion() &&
+    typeof modal.animate === "function"
+  ) {
+    const isPortraitSheet = typeof window !== "undefined" && window.innerWidth <= 768 && !(window.innerWidth > window.innerHeight && window.innerHeight <= 600);
+    if (isPortraitSheet) {
+      const snapAnim = modal.animate(
+        [{ transform: previousTransform }, { transform: "translate(-50%, 0px)" }],
+        { duration: 180, easing: "cubic-bezier(0.16, 1, 0.3, 1)" }
+      );
+      activeModalAnimation = snapAnim;
+      snapAnim.finished.catch(() => {}).finally(() => {
+        if (activeModalAnimation === snapAnim) activeModalAnimation = null;
+      });
+    }
+  }
 };
 
-// Estado para la transición Hero (Card -> Modal)
+// Estado para la transición Hero FLIP (Card -> Modal) mediante Web Animations API
 let activeHeroCard: HTMLElement | null = null;
-const MODAL_TRANSITION_MS = 280;
-const OVERLAY_FADE_IN_DELAY_MS = 130;
+let activeModalAnimation: Animation | null = null;
+const MODAL_OPEN_FLIP_MS = 230;
+const MODAL_CLOSE_FLIP_MS = 180;
 
-// Contador para evitar race conditions al modificar el view-transition del header
-let modalTransitionCount = 0;
 let modalLifecycleGen = 0;
-let modalTimeouts: Array<ReturnType<typeof setTimeout>> = [];
 let modalAnimationFrames: Array<number> = [];
+let isOutsideClickRegistered = false;
+let outsideClickTimer: ReturnType<typeof setTimeout> | null = null;
 
-const scheduleModalTimeout = (fn: () => void, delay: number): ReturnType<typeof setTimeout> => {
+const prefersReducedMotion = (): boolean =>
+  typeof window !== "undefined" &&
+  typeof window.matchMedia === "function" &&
+  window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+const cancelPendingModalAnimation = (modalEl?: HTMLElement | null): void => {
+  if (activeModalAnimation) {
+    try {
+      activeModalAnimation.cancel();
+    } catch { }
+    activeModalAnimation = null;
+  }
+  const targetModal = modalEl || cachedModalDom?.modal || (typeof document !== "undefined" ? document.getElementById("quick-view-modal") : null);
+  if (targetModal && typeof targetModal.getAnimations === "function") {
+    targetModal.getAnimations().forEach((anim) => {
+      try {
+        anim.cancel();
+      } catch { }
+    });
+  }
+};
+
+const clearPendingModalRAFs = (): void => {
+  modalAnimationFrames.forEach(raf => cancelAnimationFrame(raf));
+  modalAnimationFrames = [];
+};
+
+const removeOutsideClickListener = (): void => {
+  if (outsideClickTimer !== null) {
+    clearTimeout(outsideClickTimer);
+    outsideClickTimer = null;
+  }
+  document.removeEventListener("click", handleOutsideClick);
+  isOutsideClickRegistered = false;
+};
+
+const ensureOutsideClickListener = (): void => {
+  if (isOutsideClickRegistered || outsideClickTimer !== null) return;
   const gen = modalLifecycleGen;
-  const tid = setTimeout(() => {
-    modalTimeouts = modalTimeouts.filter(t => t !== tid);
+  outsideClickTimer = setTimeout(() => {
+    outsideClickTimer = null;
     if (gen !== modalLifecycleGen) return;
-    fn();
-  }, delay);
-  modalTimeouts.push(tid);
-  return tid;
+    if (!isClosingModalInProgress && isModalOpen() && !isOutsideClickRegistered) {
+      isOutsideClickRegistered = true;
+      document.addEventListener("click", handleOutsideClick);
+    }
+  }, 260);
 };
 
 const scheduleModalRAF = (fn: () => void): number => {
@@ -166,72 +228,83 @@ export function closeModal(options?: { fromPopstate?: boolean; suppressHistoryBa
   if (!modal || !overlay || !modal.classList.contains("is-visible")) return;
 
   isClosingModalInProgress = true;
+  cancelPendingModalAnimation(modal);
 
+  const opts = (options && !(options instanceof Event)) ? options : {};
   // Si se cierra manualmente (botón, click fuera, ESC o swipe) y se había creado entrada de historial en móvil, hacer back
   popModalHistoryState(options);
 
-  // Excluir el header de la View Transition para que el overlay se oscurezca sobre él suavemente
-  const header = document.querySelector<HTMLElement>(".main-header");
-  modalTransitionCount++;
-  if (header) header.style.viewTransitionName = "none";
+  const canAnimate = !opts.fromPopstate && !opts.skipHistory && !prefersReducedMotion() && typeof modal.animate === "function";
+  const isDesktop = typeof window !== "undefined" && window.innerWidth > 768;
+  const hasHeroCard = Boolean(activeHeroCard && typeof document !== "undefined" && typeof document.body?.contains === "function" && document.body.contains(activeHeroCard));
 
-  const performClose = (): void => {
+  // Lectura geométrica FLIP previa a ocultar el modal (evita Forced Reflow tras mutar DOM)
+  let cardRect: DOMRect | null = null;
+  let modalRect: DOMRect | null = null;
+  if (canAnimate && isDesktop && hasHeroCard && activeHeroCard) {
+    cardRect = activeHeroCard.getBoundingClientRect();
+    modalRect = modal.getBoundingClientRect();
+  }
+
+  // Liberar el fondo e overlay de inmediato para percepción instantánea al pulsar ESC / cerrar
+  overlay.classList.remove("is-visible");
+  document.body.classList.remove(CSS_CLASSES.MODAL_OPEN);
+  removeOutsideClickListener();
+  clearPendingModalRAFs();
+
+  const finalizeClose = (): void => {
     isClosingModalInProgress = false;
+    activeHeroCard = null;
+    modal.style.pointerEvents = "";
+    modal.style.viewTransitionName = "";
     modal.classList.remove("is-visible");
     modal.classList.remove("hide-arrows");
-    overlay.classList.remove("is-visible");
-    document.body.classList.remove(CSS_CLASSES.MODAL_OPEN);
     modal.querySelectorAll<HTMLElement>(".quick-view-media.poster-compact").forEach(cf => {
       cf.classList.remove("poster-compact");
     });
-    modal.style.viewTransitionName = "";
-
-    // Limpieza
-    scheduleModalTimeout(resetModalTransform, MODAL_TRANSITION_MS);
+    // Ocultar el nodo accesible ANTES de cancelar animaciones con fill: "forwards" evita flashes de 1 frame
     closeAccessibleModal(modal, overlay);
+    cancelPendingModalAnimation(modal);
+    resetModalTransform();
   };
 
-  // View Transition (Hero Reverso: Modal -> Card). El helper maneja el fallback y el a11y.
-  const hasHeroCard = Boolean(activeHeroCard && typeof document !== "undefined" && typeof document.body?.contains === "function" && document.body.contains(activeHeroCard));
-  if (hasHeroCard && activeHeroCard) {
-    const cardToTarget = activeHeroCard;
-    // Solo el modal tiene hero-expansion en el snapshot inicial
-    modal.style.viewTransitionName = "hero-expansion";
-    cardToTarget.style.viewTransitionName = "";
-
-    const transition = executeViewTransition(() => {
-      modal.style.viewTransitionName = "";
-      cardToTarget.style.viewTransitionName = "hero-expansion";
-      performClose();
-    });
-
-    transition.finished.catch(() => {}).finally(() => {
-      isClosingModalInProgress = false;
-      cardToTarget.style.viewTransitionName = "";
-      modal.style.viewTransitionName = "";
-      activeHeroCard = null;
-
-      modalTransitionCount--;
-      if (modalTransitionCount === 0 && header && !document.body.classList.contains(CSS_CLASSES.MODAL_OPEN)) {
-        header.style.viewTransitionName = "";
-      }
-    });
-  } else {
-    if (activeHeroCard) activeHeroCard.style.viewTransitionName = "";
-    activeHeroCard = null;
-    modal.style.viewTransitionName = "";
-
-    executeViewTransition(performClose).finished.catch(() => {}).finally(() => {
-      isClosingModalInProgress = false;
-      modal.style.viewTransitionName = "";
-      modalTransitionCount--;
-      if (modalTransitionCount === 0 && header && !document.body.classList.contains(CSS_CLASSES.MODAL_OPEN)) {
-        header.style.viewTransitionName = "";
-      }
-    });
+  if (!canAnimate) {
+    finalizeClose();
+    return;
   }
 
-  document.removeEventListener("click", handleOutsideClick);
+  modal.style.pointerEvents = "none";
+  const keyframes: Keyframe[] = (cardRect && modalRect && modalRect.width > 0 && modalRect.height > 0)
+    ? (() => {
+        const dx = (cardRect.left + cardRect.width / 2) - (modalRect.left + modalRect.width / 2);
+        const dy = (cardRect.top + cardRect.height / 2) - (modalRect.top + modalRect.height / 2);
+        const sx = Math.max(0.28, cardRect.width / modalRect.width);
+        const sy = Math.max(0.28, cardRect.height / modalRect.height);
+        return [
+          { translate: "0px 0px", scale: "1 1", opacity: 1 },
+          { translate: `${dx}px ${dy}px`, scale: `${sx} ${sy}`, opacity: 0 }
+        ];
+      })()
+    : [
+        { translate: "0px 0px", opacity: 1 },
+        { translate: isDesktop ? "0px 10px" : "0px 140px", opacity: 0 }
+      ];
+
+  const closeGen = modalLifecycleGen;
+  const anim = modal.animate(keyframes, {
+    duration: MODAL_CLOSE_FLIP_MS,
+    easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+    fill: "forwards"
+  });
+  activeModalAnimation = anim;
+  anim.finished.catch(() => {}).finally(() => {
+    if (closeGen !== modalLifecycleGen) return;
+    if (isClosingModalInProgress && activeModalAnimation === anim) {
+      finalizeClose();
+    } else if (activeModalAnimation === anim) {
+      activeModalAnimation = null;
+    }
+  });
 }
 
 /**
@@ -254,7 +327,6 @@ export function openModalForMovie(movie: MappedMovie | Movie): void {
  */
 export function openModal(cardElement: MovieCardElement, contextCards: HTMLElement[] | null = null): void {
   if (!cardElement) return;
-  lockGlobalInteractions(300);
 
   if (!isQuickViewInitialized) {
     initQuickView();
@@ -269,95 +341,101 @@ export function openModal(cardElement: MovieCardElement, contextCards: HTMLEleme
   const { modal, overlay, content } = getDom();
   if (!modal || !overlay) return;
 
+  // Resetear el scroll ANTES de mutar clases o nodos aprovecha el layout limpio sin Forced Reflow.
+  if (content) content.scrollTop = 0;
+
   modal.classList.remove("modal-is-loading");
+  cancelPendingModalAnimation(modal);
+  clearPendingModalRAFs();
+  const wasClosing = isClosingModalInProgress;
+  isClosingModalInProgress = false;
+  modal.style.pointerEvents = "";
+  modal.style.transform = "";
+  modal.style.translate = "";
+  modal.style.scale = "";
+  modal.style.opacity = "";
 
-  const isAlreadyOpen = modal.classList.contains("is-visible");
+  // Si estaba en medio de una animación de cierre (isClosingModalInProgress), NO cuenta como abierta:
+  // hay que restaurar overlay, modal-open, focus trap, historia y animación de apertura completa.
+  const isAlreadyOpen = modal.classList.contains("is-visible") && !wasClosing;
 
-  // Si la modal ya está abierta (navegación prev/next/swipe), actualizar síncronamente sin ViewTransition
+  // Si la modal ya está abierta (navegación prev/next/swipe), actualizar síncronamente
   if (isAlreadyOpen) {
     unflipAllCards();
     populateModal(cardElement, contextCards);
     if (content) {
-      content.scrollTop = 0;
       scheduleModalRAF(() => adjustQuickViewNoteHeight(content));
     }
+    ensureOutsideClickListener();
     prefetchAdjacentModalImages(cardElement, contextCards);
     return;
   }
+
+  removeOutsideClickListener();
 
   // Integración con el botón "Atrás" del navegador en móvil: crear entrada en el historial
   pushModalHistoryState();
 
   // Apertura inicial (Transición Hero desde la tarjeta del Grid)
   // Excluir el header de la View Transition para que el overlay se oscurezca sobre él suavemente
-  const header = document.querySelector<HTMLElement>(".main-header");
-  modalTransitionCount++;
-  if (header) header.style.viewTransitionName = "none";
-
   const hasHeroCard = Boolean(cardElement && typeof document !== "undefined" && typeof document.body?.contains === "function" && document.body.contains(cardElement));
   activeHeroCard = hasHeroCard ? cardElement : null;
+
+  const isDesktop = typeof window !== "undefined" && window.innerWidth > 768;
+  const canAnimate = !prefersReducedMotion() && typeof modal.animate === "function";
+  const cardRect = (canAnimate && isDesktop && hasHeroCard) ? cardElement.getBoundingClientRect() : null;
 
   unflipAllCards();
   populateModal(cardElement, contextCards);
 
-  const performOpen = (showOverlay = true): void => {
-    document.body.classList.add(CSS_CLASSES.MODAL_OPEN);
-    modal.classList.add("is-visible");
-    if (showOverlay) {
-      overlay.classList.add("is-visible");
+  document.body.classList.add(CSS_CLASSES.MODAL_OPEN);
+  modal.classList.add("is-visible");
+  overlay.classList.add("is-visible");
+  openAccessibleModal(modal, overlay, false);
+
+  if (canAnimate) {
+    let keyframes: Keyframe[] | null = null;
+    if (cardRect) {
+      const modalRect = modal.getBoundingClientRect();
+      if (modalRect.width > 0 && modalRect.height > 0) {
+        const dx = (cardRect.left + cardRect.width / 2) - (modalRect.left + modalRect.width / 2);
+        const dy = (cardRect.top + cardRect.height / 2) - (modalRect.top + modalRect.height / 2);
+        const sx = Math.max(0.28, cardRect.width / modalRect.width);
+        const sy = Math.max(0.28, cardRect.height / modalRect.height);
+        keyframes = [
+          { translate: `${dx}px ${dy}px`, scale: `${sx} ${sy}`, opacity: 0.35 },
+          { translate: "0px 0px", scale: "1 1", opacity: 1 }
+        ];
+      }
+    } else if (!isDesktop) {
+      keyframes = [
+        { translate: "0px 44px", opacity: 0 },
+        { translate: "0px 0px", opacity: 1 }
+      ];
+    } else {
+      keyframes = [
+        { scale: "0.94", opacity: 0 },
+        { scale: "1", opacity: 1 }
+      ];
     }
-    openAccessibleModal(modal, overlay, false);
-    if (content) {
-      content.scrollTop = 0;
-      scheduleModalRAF(() => adjustQuickViewNoteHeight(content));
+
+    if (keyframes) {
+      const anim = modal.animate(keyframes, {
+        duration: MODAL_OPEN_FLIP_MS,
+        easing: "cubic-bezier(0.16, 1, 0.3, 1)"
+      });
+      activeModalAnimation = anim;
+      anim.finished.catch(() => {}).finally(() => {
+        if (activeModalAnimation === anim) activeModalAnimation = null;
+      });
     }
-    scheduleModalTimeout(() => document.addEventListener("click", handleOutsideClick), 260);
-    prefetchAdjacentModalImages(cardElement, contextCards);
-  };
-
-  if (hasHeroCard) {
-    modal.style.viewTransitionName = "";
-    cardElement.style.viewTransitionName = "hero-expansion";
-
-    const transition = executeViewTransition(() => {
-      performOpen(false);
-      modal.style.viewTransitionName = "hero-expansion";
-      cardElement.style.viewTransitionName = "";
-    });
-
-    scheduleModalTimeout(() => {
-      if (document.body.classList.contains(CSS_CLASSES.MODAL_OPEN)) {
-        overlay.classList.add("is-visible");
-      }
-    }, OVERLAY_FADE_IN_DELAY_MS);
-
-    transition.finished.catch(() => {}).finally(() => {
-      modal.style.viewTransitionName = "";
-      cardElement.style.viewTransitionName = "";
-      modalTransitionCount--;
-      if (document.body.classList.contains(CSS_CLASSES.MODAL_OPEN)) {
-        overlay.classList.add("is-visible");
-      }
-      if (modalTransitionCount === 0 && header && !document.body.classList.contains(CSS_CLASSES.MODAL_OPEN)) {
-        header.style.viewTransitionName = "";
-      }
-      if (content) {
-        adjustQuickViewNoteHeight(content);
-      }
-    });
-  } else {
-    modal.style.viewTransitionName = "";
-    executeViewTransition(() => performOpen(true)).finished.catch(() => {}).finally(() => {
-      modal.style.viewTransitionName = "";
-      modalTransitionCount--;
-      if (modalTransitionCount === 0 && header && !document.body.classList.contains(CSS_CLASSES.MODAL_OPEN)) {
-        header.style.viewTransitionName = "";
-      }
-      if (content) {
-        adjustQuickViewNoteHeight(content);
-      }
-    });
   }
+
+  if (content) {
+    scheduleModalRAF(() => adjustQuickViewNoteHeight(content));
+  }
+  ensureOutsideClickListener();
+  prefetchAdjacentModalImages(cardElement, contextCards);
 }
 
 let isQuickViewInitialized = false;
@@ -365,6 +443,7 @@ let modalEventListeners: ModalEventListeners | null = null;
 
 export function disposeModalEvents(): void {
   modalLifecycleGen++;
+  cancelPendingModalAnimation();
   isClosingModalInProgress = false;
 
   try {
@@ -376,12 +455,8 @@ export function disposeModalEvents(): void {
   if (activeHeroCard) activeHeroCard.style.viewTransitionName = "";
   activeHeroCard = null;
 
-  modalTimeouts.forEach(t => clearTimeout(t));
-  modalTimeouts = [];
-  modalAnimationFrames.forEach(raf => cancelAnimationFrame(raf));
-  modalAnimationFrames = [];
-
-  document.removeEventListener("click", handleOutsideClick);
+  clearPendingModalRAFs();
+  removeOutsideClickListener();
 
   if (modalEventListeners) {
     modalEventListeners.unbind();

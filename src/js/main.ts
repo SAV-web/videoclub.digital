@@ -35,7 +35,11 @@ import {
   updateAppBadge,
   clearAppBadge,
   updateSortUI,
-  isMobileHistoryContext
+  isMobileHistoryContext,
+  pushModalHistoryState,
+  consumePendingModalHistoryBack,
+  prefetchNextPage,
+  prefetchTargetPage
 } from "./ui.js";
 
 
@@ -175,7 +179,7 @@ function handleFiltersReset(data?: { keepSort?: boolean; newFilter?: { type: str
   updateMobileStatusBar();
   appEvents.emit("updateSidebarUI");
 
-  loadAndRenderMovies(1, { forceSkeleton: false, replaceHistory });
+  loadAndRenderMovies(1, { forceSkeleton: false, replaceHistory, allowViewCache: true });
 }
 
 // Aplica un filtro específico preservando las categorías activas (Años, Selección, Estudio, País)
@@ -199,7 +203,7 @@ async function handleFilterApply(data: { type: string; value: unknown; combine?:
 
     updateMobileStatusBar();
     appEvents.emit("updateSidebarUI");
-    loadAndRenderMovies(1, { forceSkeleton: false });
+    loadAndRenderMovies(1, { forceSkeleton: false, allowViewCache: true });
     return;
   }
 
@@ -230,7 +234,7 @@ async function handleFilterApply(data: { type: string; value: unknown; combine?:
 
   updateMobileStatusBar();
   appEvents.emit("updateSidebarUI");
-  loadAndRenderMovies(1, { forceSkeleton: false });
+  loadAndRenderMovies(1, { forceSkeleton: false, allowViewCache: true });
 }
 
 /**
@@ -489,7 +493,7 @@ function setupHeaderListeners(): void {
     const newPage = currentPage + direction;
     if (newPage > 0 && newPage <= totalPages) {
       appEvents.emit("uiActionTriggered");
-      await loadAndRenderMovies(newPage);
+      await loadAndRenderMovies(newPage, { allowViewCache: true });
     }
   };
 
@@ -507,8 +511,19 @@ function setupHeaderListeners(): void {
       triggerPopAnimation(e.currentTarget as HTMLElement);
       navigatePage(1);
     };
+    const onNextIntent = () => {
+      if (!dom.headerNextBtn?.disabled) {
+        prefetchNextPage(getCurrentPage(), getTotalMovies(), getActiveFilters(), true);
+      }
+    };
     dom.headerNextBtn.addEventListener("click", onNextClick);
-    mainUnsubscribers.push(() => dom.headerNextBtn?.removeEventListener("click", onNextClick));
+    dom.headerNextBtn.addEventListener("pointerenter", onNextIntent);
+    dom.headerNextBtn.addEventListener("focusin", onNextIntent);
+    mainUnsubscribers.push(() => {
+      dom.headerNextBtn?.removeEventListener("click", onNextClick);
+      dom.headerNextBtn?.removeEventListener("pointerenter", onNextIntent);
+      dom.headerNextBtn?.removeEventListener("focusin", onNextIntent);
+    });
   }
 
   const clearSearchBtn = dom.searchForm?.querySelector(".search-icon--clear");
@@ -638,12 +653,29 @@ function setupGlobalListeners(): void {
         appEvents.emit("uiActionTriggered");
         triggerPopAnimation(button);
         const page = parseInt(button.dataset.page, 10);
-        await loadAndRenderMovies(page);
+        await loadAndRenderMovies(page, { allowViewCache: true });
+      }
+    };
+
+    const onPaginationIntent = (e: Event) => {
+      const target = e.target as HTMLElement | null;
+      const button = target?.closest<HTMLElement>(".btn[data-page]");
+      if (button?.dataset.page) {
+        const targetPage = parseInt(button.dataset.page, 10);
+        if (targetPage > 0 && targetPage !== getCurrentPage()) {
+          prefetchTargetPage(targetPage, getTotalMovies(), getActiveFilters());
+        }
       }
     };
 
     dom.paginationContainer.addEventListener("click", handlePaginationClick);
-    mainUnsubscribers.push(() => dom.paginationContainer?.removeEventListener("click", handlePaginationClick));
+    dom.paginationContainer.addEventListener("pointerover", onPaginationIntent);
+    dom.paginationContainer.addEventListener("focusin", onPaginationIntent);
+    mainUnsubscribers.push(() => {
+      dom.paginationContainer?.removeEventListener("click", handlePaginationClick);
+      dom.paginationContainer?.removeEventListener("pointerover", onPaginationIntent);
+      dom.paginationContainer?.removeEventListener("focusin", onPaginationIntent);
+    });
   }
 
   const cleanupScroll = initScrollWatcher();
@@ -714,7 +746,7 @@ function setupGlobalListeners(): void {
           }
         }
 
-        await loadAndRenderMovies(newPage, { replaceHistory: true });
+        await loadAndRenderMovies(newPage, { replaceHistory: true, allowViewCache: true });
 
         const grid = document.getElementById("grid-container");
         if (grid) {
@@ -1004,6 +1036,15 @@ export function init(): void {
   }
 
   const handlePopState = async () => {
+    // Si este popstate viene de nuestro propio window.history.back() al cerrar un modal previo
+    // y el usuario ya abrió otro antes de recibir el evento, no cerramos el modal recién abierto.
+    if (consumePendingModalHistoryBack()) {
+      if (document.body.classList.contains(CSS_CLASSES.MODAL_OPEN)) {
+        pushModalHistoryState();
+      }
+      return;
+    }
+
     if (document.body.classList.contains(CSS_CLASSES.MODAL_OPEN)) {
       const { isModalOpen, closeModal } = await import("./components/modal.js");
       if (isModalOpen()) {
@@ -1108,6 +1149,7 @@ export function init(): void {
     runWhenIdle(() => {
       if (idleGen !== mainLifecycleGen) return;
       loadSidebar();
+      void import("./components/modal.js");
       void import("./components/authModal.js").then(({ setupAuthModal }) => setupAuthModal());
       if (document.body.classList.contains("user-logged-in") || hasStoredAuthSessionOrHash()) {
         void import("./components/profile.js");

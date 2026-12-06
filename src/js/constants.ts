@@ -123,6 +123,7 @@ export const SELECTORS = {
   YEAR_END_INPUT: "#year-end-input",
   TOAST_CONTAINER: "#toast-container",
   MOVIE_CARD_TEMPLATE: "#movie-card-template",
+  MOVIE_CARD_BACK_TEMPLATE: "#movie-card-back-template",
   PERSON_CARD_TEMPLATE: "#person-card-template",
 
   // Dinámicos (Clases/Atributos)

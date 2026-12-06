@@ -8,7 +8,7 @@
 // =================================================================
 
 import { CONFIG, CSS_CLASSES, ICONS } from "../../constants.js";
-import { createElement } from "../../utils.js";
+import { createElement, yieldToMain } from "../../utils.js";
 import { hasActiveMeaningfulFilters } from "../../state.js";
 
 import type { MappedMovie, ActiveFilters, VipData, PersonDetails } from "../../types.js";
@@ -35,7 +35,8 @@ import {
   createPersonCardElement,
   createDualPersonCardElement,
   createCollectionCardElement,
-  createStudioCardElement
+  createStudioCardElement,
+  ensureCardBackHydrated
 } from "./cardElement.js";
 
 import {
@@ -73,6 +74,8 @@ export {
 
 // Estado de Renderizado
 let currentRenderRequestId = 0;
+const INITIAL_SYNC_CARDS = 12;
+const TIME_SLICE_BUDGET_MS = 8;
 
 // =================================================================
 //          5. GESTIÓN DE GRID (Renderizado Masivo)
@@ -109,8 +112,24 @@ export async function renderMovieGrid(
     }
   }
 
+  let sliceStart = typeof performance !== "undefined" ? performance.now() : 0;
+
   for (let i = 0; i < movies.length; i++) {
     fragment.appendChild(createCardElement(movies[i], i + offset));
+
+    if (
+      movies.length > INITIAL_SYNC_CARDS + 6 &&
+      i + 1 >= INITIAL_SYNC_CARDS &&
+      (i + 1) % 8 === 0 &&
+      i + 1 < movies.length
+    ) {
+      const elapsed = typeof performance !== "undefined" ? performance.now() - sliceStart : 0;
+      if (elapsed >= TIME_SLICE_BUDGET_MS) {
+        await yieldToMain();
+        if (renderId !== currentRenderRequestId || !document.body.contains(container)) return;
+        sliceStart = typeof performance !== "undefined" ? performance.now() : 0;
+      }
+    }
   }
 
   if (renderId !== currentRenderRequestId || !document.body.contains(container)) return;
@@ -303,15 +322,18 @@ export function runFlipOnboarding(container: HTMLElement | null): void {
     const targetMovieCard = candidateCards[Math.floor(Math.random() * candidateCards.length)];
     if (!targetMovieCard || !targetMovieCard.isConnected) return;
 
+    ensureCardBackHydrated(targetMovieCard as import("../../types.js").MovieCardElement);
     const inner = targetMovieCard.querySelector<HTMLElement>(".flip-card-inner");
     if (inner && !inner.classList.contains("is-flipped")) {
       inner.classList.add("is-flipped");
+      targetMovieCard.classList.add("is-flipped");
       incrementFlipOnboardingCount();
 
       setFlipBackTimeout(setTimeout(() => {
         if (onboardGen !== getCardGeneration()) return;
         if (inner.isConnected && inner.classList.contains("is-flipped") && getFlippedCard() !== targetMovieCard) {
           inner.classList.remove("is-flipped");
+          targetMovieCard.classList.remove("is-flipped");
         }
       }, 1400));
     }

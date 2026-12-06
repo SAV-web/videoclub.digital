@@ -7,10 +7,10 @@
 
 import { CONFIG, CSS_CLASSES, SELECTORS, ICONS, DEFAULTS, FILTER_CONFIG, STUDIO_DATA, REGIONAL_GROUPS } from "./constants.js";
 import { fetchMovies } from "./api.js";
-import { triggerPopAnimation, createElement, getAdjustedTotalPages, runWhenIdle, parseYearRangeRaw, formatYearRangeLabel } from "./utils.js";
+import { triggerPopAnimation, createElement, getAdjustedTotalPages, getPosterUrl, runWhenIdle, parseYearRangeRaw, formatYearRangeLabel } from "./utils.js";
 import { getOrderedActivePeople } from "./contracts.js";
 import { getActiveFilters, getTotalMovies, hasActiveMeaningfulFilters, appEvents, getWatchlistCount, getCurrentPage } from "./state.js";
-import { ActiveFilters } from "./types.js";
+import type { ActiveFilters, MappedMovie } from "./types.js";
 
 // --- Referencias DOM (Lazy Getter con Caché) ---
 const domCache: Record<string, HTMLElement> = {};
@@ -435,37 +435,87 @@ export function updateHeaderPaginationState(currentPage: number, totalMovies: nu
   headerNextBtn.disabled = currentPage >= totalPages || totalPages === 0;
 }
 
+let lastPrefetchedPostersKey = "";
+const PAGE_PREFETCH_POSTER_LIMIT = 4;
+
+function prefetchPagePosters(items: MappedMovie[], targetKey: string): void {
+  if (typeof document === "undefined" || !document.head || items.length === 0) return;
+  const nav = typeof navigator !== "undefined"
+    ? (navigator as Navigator & { connection?: { saveData?: boolean } })
+    : null;
+  if (nav?.connection?.saveData) return;
+  if (lastPrefetchedPostersKey === targetKey) return;
+  lastPrefetchedPostersKey = targetKey;
+
+  document.head.querySelectorAll?.('link[data-page-prefetch="true"]').forEach((el) => el.remove());
+
+  const count = Math.min(PAGE_PREFETCH_POSTER_LIMIT, items.length);
+  for (let i = 0; i < count; i++) {
+    const item = items[i];
+    const url = item.posterUrl || (item.slug ? getPosterUrl(item.slug) : "");
+    if (!url || url.startsWith("data:")) continue;
+    if (typeof document.querySelector === "function" && document.querySelector(`link[rel="prefetch"][href="${url}"]`)) continue;
+    const link = document.createElement("link");
+    link.rel = "prefetch";
+    link.as = "image";
+    link.href = url;
+    link.setAttribute("data-page-prefetch", "true");
+    document.head.appendChild(link);
+  }
+}
+
+export function prefetchTargetPage(
+  targetPage: number,
+  totalMovies: number,
+  activeFilters: ActiveFilters,
+  warmPosters = true
+): void {
+  if (targetPage <= 0) return;
+  const basePageSize = getCurrentPageSize();
+  const hasVip = Boolean(typeof document !== "undefined" && document.querySelector('.person-card, .collection-card, .studio-card'));
+  const gridTotalItems = hasVip ? totalMovies + 1 : totalMovies;
+  const totalPages = getAdjustedTotalPages(gridTotalItems, basePageSize);
+  if (targetPage > totalPages) return;
+
+  const fetchLimit = basePageSize + 2;
+  const fetchOffset = hasVip ? ((targetPage - 1) * basePageSize) - 1 : (targetPage - 1) * basePageSize;
+  fetchMovies(activeFilters, targetPage, fetchLimit, null, false, fetchOffset)
+    .then((res) => {
+      if (warmPosters && res?.items?.length) {
+        prefetchPagePosters(res.items, `${targetPage}:${basePageSize}:${res.items[0].id}`);
+      }
+    })
+    .catch(() => {});
+}
+
 export function prefetchNextPage(
   currentPage: number,
   totalMovies: number,
-  activeFilters: ActiveFilters
+  activeFilters: ActiveFilters,
+  immediate = false
 ): void {
   const basePageSize = getCurrentPageSize();
-
-  // Determinamos si hay una tarjeta VIP en el DOM (person-card, collection-card, studio-card)
-  const hasVip = !!document.querySelector('.person-card, .collection-card, .studio-card');
+  const hasVip = Boolean(typeof document !== "undefined" && document.querySelector('.person-card, .collection-card, .studio-card'));
   const gridTotalItems = hasVip ? totalMovies + 1 : totalMovies;
-
   const totalPages = getAdjustedTotalPages(gridTotalItems, basePageSize);
   if (currentPage >= totalPages) return;
 
-  const prefetchTargetPage = (targetPage: number) => {
-    const fetchLimit = basePageSize + 2;
-    const fetchOffset = hasVip ? ((targetPage - 1) * basePageSize) - 1 : (targetPage - 1) * basePageSize;
-    fetchMovies(activeFilters, targetPage, fetchLimit, null, false, fetchOffset).catch(() => {});
-  };
+  if (immediate) {
+    prefetchTargetPage(currentPage + 1, totalMovies, activeFilters, true);
+    return;
+  }
 
   runWhenIdle(() => {
     // 1. Prefetch página siguiente (Prioridad) alineado con renderEngine.ts
-    prefetchTargetPage(currentPage + 1);
+    prefetchTargetPage(currentPage + 1, totalMovies, activeFilters, true);
 
     // 2. Prefetch página subsiguiente (Condicional)
     // Simplificación: Solo en Desktop (pointer: fine) para evitar consumo excesivo en móvil
-    const isDesktop = window.matchMedia('(pointer: fine)').matches;
+    const isDesktop = typeof window !== "undefined" && window.matchMedia?.('(pointer: fine)').matches;
 
     if (isDesktop && currentPage + 1 < totalPages) {
       setTimeout(() => {
-        prefetchTargetPage(currentPage + 2);
+        prefetchTargetPage(currentPage + 2, totalMovies, activeFilters, false);
       }, 1500); // Delay aumentado para asegurar prioridad a la página inmediata
     }
   });
@@ -518,16 +568,24 @@ export function openAccessibleModal(
   modal.hidden = false;
   if (overlay) overlay.hidden = false;
 
-  // Prevenir scroll brusco al enfocar
-  modal.focus({ preventScroll: true });
+  const applyFocus = () => {
+    if (modal.hidden) return;
+    modal.focus({ preventScroll: true });
 
-  if (focusContent) {
-    const isTouchOrMobile = window.matchMedia("(max-width: 768px)").matches || 
-                           window.matchMedia("(pointer: coarse)").matches;
-    if (!isTouchOrMobile) {
-      const firstInput = modal.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
-      if (firstInput) firstInput.focus({ preventScroll: true });
+    if (focusContent) {
+      const isTouchOrMobile = window.matchMedia("(max-width: 768px)").matches ||
+                             window.matchMedia("(pointer: coarse)").matches;
+      if (!isTouchOrMobile) {
+        const firstInput = modal.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
+        if (firstInput) firstInput.focus({ preventScroll: true });
+      }
     }
+  };
+
+  if (typeof requestAnimationFrame === "function") {
+    requestAnimationFrame(applyFocus);
+  } else {
+    applyFocus();
   }
 
   // Activar trampa
@@ -548,8 +606,20 @@ export function closeAccessibleModal(modal: HTMLElement | null, overlay: HTMLEle
     focusTrapListener = null;
   }
 
-  if (lastFocusedElement && isVisible(lastFocusedElement)) {
-    lastFocusedElement.focus();
+  const targetToRestore = lastFocusedElement;
+  lastFocusedElement = null;
+  if (targetToRestore) {
+    const restoreFocus = () => {
+      if (!modal.hidden || !targetToRestore.isConnected) return;
+      if (isVisible(targetToRestore)) {
+        targetToRestore.focus({ preventScroll: true });
+      }
+    };
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(restoreFocus);
+    } else {
+      restoreFocus();
+    }
   }
 }
 
@@ -558,6 +628,9 @@ export function isMobileHistoryContext(): boolean {
   return window.matchMedia("(max-width: 768px)").matches ||
     window.matchMedia("(pointer: coarse)").matches;
 }
+
+let pendingModalHistoryBacks = 0;
+let lastModalHistoryBackAt = 0;
 
 export function pushModalHistoryState(): void {
   if (
@@ -568,6 +641,19 @@ export function pushModalHistoryState(): void {
   ) {
     window.history.pushState({ ...window.history.state, modalOpen: true }, "", window.location.href);
   }
+}
+
+export function consumePendingModalHistoryBack(): boolean {
+  if (pendingModalHistoryBacks <= 0 || typeof window === "undefined") return false;
+  if (Date.now() - lastModalHistoryBackAt > 1000) {
+    pendingModalHistoryBacks = 0;
+    return false;
+  }
+  if (!window.history.state?.modalOpen) {
+    pendingModalHistoryBacks--;
+    return true;
+  }
+  return false;
 }
 
 export function popModalHistoryState(
@@ -582,6 +668,8 @@ export function popModalHistoryState(
   );
 
   if (!isPopstate && !suppressHistoryBack && typeof window !== "undefined" && window.history?.state?.modalOpen) {
+    pendingModalHistoryBacks++;
+    lastModalHistoryBackAt = Date.now();
     window.history.back();
   }
 }
@@ -715,7 +803,7 @@ function shouldShowTotalCount(): boolean {
   return true;
 }
 
-function updateLandingHeroVisibility(): void {
+export function updateLandingHeroVisibility(preMeasuredScrollY?: number): void {
   const hero = document.getElementById("landing-hero");
   if (!hero) return;
 
@@ -726,25 +814,33 @@ function updateLandingHeroVisibility(): void {
   const isFirstPage = getCurrentPage() === 1;
 
   const shouldShow = !hasFilters && !hasSearch && isFirstPage;
-  hero.hidden = !shouldShow;
+  const shouldHide = !shouldShow;
+  // Leer scrollY ANTES de mutar el DOM evita Forced Reflow síncrono tras invalidar el layout.
+  // Si el llamador ya leyó window.scrollY antes de una mutación del grid, reutiliza ese valor.
+  const currentScrollY = shouldShow
+    ? Math.max(0, preMeasuredScrollY !== undefined ? preMeasuredScrollY : (typeof window !== "undefined" ? window.scrollY : 0))
+    : 0;
 
-  if (typeof document !== "undefined" && document.documentElement) {
-    document.documentElement.classList.toggle("not-landing", !shouldShow);
+  if (hero.hidden !== shouldHide) {
+    hero.hidden = shouldHide;
   }
 
-  if (shouldShow && typeof window !== "undefined") {
-    const currentScrollY = Math.max(0, window.scrollY);
+  if (typeof document !== "undefined" && document.documentElement) {
+    document.documentElement.classList.toggle("not-landing", shouldHide);
+  }
+
+  if (shouldShow) {
     if (currentScrollY > 45) {
       hero.classList.add(CSS_CLASSES.HERO_SCROLLED_AWAY);
     } else if (currentScrollY < 15) {
       hero.classList.remove(CSS_CLASSES.HERO_SCROLLED_AWAY);
     }
-  } else if (!shouldShow) {
+  } else {
     hero.classList.remove(CSS_CLASSES.HERO_SCROLLED_AWAY);
   }
 }
 
-export function updateTotalResultsUI(total: number): void {
+export function updateTotalResultsUI(total: number, preMeasuredScrollY?: number): void {
   const containers = document.querySelectorAll<HTMLElement>(".total-results-container");
   const counts = document.querySelectorAll<HTMLElement>(".total-results-count");
   const showTotal = shouldShowTotalCount();
@@ -757,8 +853,8 @@ export function updateTotalResultsUI(total: number): void {
     containers.forEach(el => el.hidden = true);
   }
 
-  // Actualizar barra de estado móvil y visibilidad del hero de portada evitando re-consultas redundantes
-  updateMobileStatusBar(total, showTotal);
+  // Actualizar barra de estado móvil y visibilidad del hero evitando re-consultas de layout tras mutar el grid
+  updateMobileStatusBar(total, showTotal, preMeasuredScrollY);
 }
 
 export function initThemeToggle(): void {
@@ -818,9 +914,10 @@ export function clearAllSidebarAutocomplete(exceptForm: HTMLFormElement | null =
 
 export function updateMobileStatusBar(
   totalMovies: number = getTotalMovies(),
-  showTotalCount: boolean = shouldShowTotalCount()
+  showTotalCount: boolean = shouldShowTotalCount(),
+  preMeasuredScrollY?: number
 ): void {
-  updateLandingHeroVisibility();
+  updateLandingHeroVisibility(preMeasuredScrollY);
 
   const { mobileStatusBar } = dom;
   if (!mobileStatusBar) return;

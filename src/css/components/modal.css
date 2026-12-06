@@ -54,7 +54,6 @@
   visibility: hidden;
   pointer-events: none;
   touch-action: pan-y;
-  transition: opacity 0.24s ease, transform 0.28s cubic-bezier(0.16, 1, 0.3, 1), visibility 0s linear 0.28s;
 
   &:focus {
     outline: none;
@@ -1406,11 +1405,10 @@
     height: 92dvh;
     max-height: 92dvh;
     border-radius: var(--radius-xl) var(--radius-xl) 0 0;
-    transform: translate(-50%, 30px) scale(0.94);
-    transition: opacity 0.24s ease, transform 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+    transform: translate(-50%, 0);
 
     &.is-visible {
-      transform: translate(-50%, 0) scale(1);
+      transform: translate(-50%, 0);
     }
   }
 
@@ -1507,10 +1505,10 @@
     height: auto;
     border-radius: var(--radius-xl);
     overflow: visible;
-    transform: translate(-50%, calc(-50% + 15px)) scale(0.92);
+    transform: translate(-50%, -50%);
 
     &.is-visible {
-      transform: translate(-50%, -50%) scale(1);
+      transform: translate(-50%, -50%);
     }
   }
 
@@ -1733,11 +1731,11 @@
     height: min(92dvh, 92svh);
     max-height: min(92dvh, 92svh);
     border-radius: var(--radius-xl);
-    transform: translate(-50%, calc(-50% + 15px)) scale(0.92);
+    transform: translate(-50%, -50%);
     overflow: visible;
 
     &.is-visible {
-      transform: translate(-50%, -50%) scale(1);
+      transform: translate(-50%, -50%);
     }
 
     &::before {
@@ -1864,18 +1862,6 @@
 /* =================================================================
  *  I. ESTADOS ESPECIALES Y RENDIMIENTO
  * ================================================================= */
-
-::view-transition-group(hero-expansion) {
-  animation-duration: 0.28s;
-  animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-::view-transition-old(hero-expansion),
-::view-transition-new(hero-expansion) {
-  animation-duration: 0.28s;
-  animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
-  overflow: clip;
-}
 
 @media (hover: none) and (pointer: coarse) {
   .quick-view-overlay {

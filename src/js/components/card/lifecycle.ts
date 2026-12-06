@@ -1,6 +1,6 @@
 import { CSS_CLASSES } from "../../constants.js";
 import { appEvents } from "../../state.js";
-import { areInteractionsLocked, lockGlobalInteractions } from "../../ui.js";
+import { areInteractionsLocked } from "../../ui.js";
 import type { MovieCardElement } from "../../types.js";
 import { initRatingInteractions } from "../rating.js";
 
@@ -45,6 +45,7 @@ export function initCardInteractions(gridContainer: HTMLElement): void {
   // --- Hover (Desktop) ---
   const handlePointerOver = (e: PointerEvent) => {
     if (e.pointerType !== 'mouse') return;
+    if (typeof document !== "undefined" && document.body?.classList.contains("is-scrolling")) return;
     const target = e.target as HTMLElement;
     const card = target.closest<MovieCardElement>(".movie-card");
     if (!card || card.classList.contains('collection-card') || card.classList.contains('person-card')) return;
@@ -100,6 +101,24 @@ export function initCardInteractions(gridContainer: HTMLElement): void {
     gridContainer.removeEventListener("click", handleGridClick);
   });
 
+  const handleGridKeydown = (e: KeyboardEvent) => {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    const target = e.target as HTMLElement | null;
+    const guard = target?.closest?.(".poster-overlay-guard");
+    if (!guard) return;
+    const card = guard.closest<MovieCardElement>(`.${CSS_CLASSES.MOVIE_CARD}`);
+    if (!card || !gridContainer.contains(card)) return;
+    if (document.body.classList.contains(CSS_CLASSES.ROTATION_DISABLED)) {
+      e.preventDefault();
+      loadAndOpenModal(card);
+    }
+  };
+
+  gridContainer.addEventListener("keydown", handleGridKeydown);
+  cardUnsubscribers.push(() => {
+    gridContainer.removeEventListener("keydown", handleGridKeydown);
+  });
+
   // --- Delegación de Valoraciones (Hover, Foco y Teclado) ---
   const cleanupRating = initRatingInteractions(gridContainer);
   cardUnsubscribers.push(cleanupRating);
@@ -134,7 +153,6 @@ export function initCardInteractions(gridContainer: HTMLElement): void {
     const target = e.target as HTMLElement;
     const card = target.closest<MovieCardElement>(".movie-card");
     if (card && !document.body.classList.contains(CSS_CLASSES.ROTATION_DISABLED)) {
-      lockGlobalInteractions(500);
       loadAndOpenModal(card);
     }
   };
@@ -146,9 +164,10 @@ export function initCardInteractions(gridContainer: HTMLElement): void {
 
   // --- Tap / Doble Tap (Táctil) ---
   let lastTapTime = 0;
+  let lastTappedCard: MovieCardElement | null = null;
   let tapTimeout: ReturnType<typeof setTimeout> | null = null;
   let startX = 0, startY = 0;
-  const DOUBLE_TAP_DELAY = 250;
+  const DOUBLE_TAP_DELAY = 280;
   const MOVE_THRESHOLD = 10;
 
   const handlePointerDown = (e: PointerEvent) => {
@@ -195,18 +214,22 @@ export function initCardInteractions(gridContainer: HTMLElement): void {
     const currentTime = performance.now();
     const tapLength = currentTime - lastTapTime;
 
-    if (lastTapTime > 0 && tapLength < DOUBLE_TAP_DELAY) {
+    if (lastTapTime > 0 && lastTappedCard === card && tapLength < DOUBLE_TAP_DELAY) {
       // Doble Tap -> Modal
       if (tapTimeout) clearTimeout(tapTimeout);
+      lastTapTime = 0;
+      lastTappedCard = null;
       loadAndOpenModal(card);
-    } else {
-      // Primer Tap -> Si es película, rotar ficha; si es persona, esperar
-      if (tapTimeout) clearTimeout(tapTimeout);
-      if (!card.classList.contains('person-card')) {
-        tapTimeout = setTimeout(() => handleSingleTap(card), DOUBLE_TAP_DELAY);
-      }
+      return;
+    }
+
+    // Primer Tap -> Si es película, rotar ficha; si es persona, esperar
+    if (tapTimeout) clearTimeout(tapTimeout);
+    if (!card.classList.contains('person-card')) {
+      tapTimeout = setTimeout(() => handleSingleTap(card), DOUBLE_TAP_DELAY);
     }
     lastTapTime = currentTime;
+    lastTappedCard = card;
   };
 
   gridContainer.addEventListener('pointerdown', handlePointerDown, { passive: true });

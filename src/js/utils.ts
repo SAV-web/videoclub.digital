@@ -62,13 +62,28 @@ export const formatYearRange = formatYear;
 //          1. PREPARAR DATOS DE PELÍCULAS
 // =================================================================
 
-// Coge los datos brutos de la base de datos y los pone bonitos para usarlos en la web
-export function mapMoviePayload(movie: Movie): MappedMovie {
+function splitCsvList(raw: string): string[] {
+  if (!raw) return [];
+  const result: string[] = [];
+  for (const part of raw.split(",")) {
+    const trimmed = part.trim();
+    if (trimmed) result.push(trimmed);
+  }
+  return result;
+}
+
+/**
+ * Asigna sobre un objeto existente las propiedades de presentación UI (MappedMovie)
+ * evitando segundo clonado cuando el objeto recién construido parte de shapeRawMovieRow.
+ */
+export function assignMappedMovieFields(
+  target: Record<string, unknown>,
+  movie: Movie
+): MappedMovie {
   const isSeries = isSeriesType(movie.type);
   const origTitle = movie.original_title?.trim();
   const title = movie.title || "";
-  const hasOrig = !!(origTitle || title);
-  
+
   const genresStr = movie.genres || movie.genres_list || "";
   const directorsStr = movie.directors || movie.directors_list || "";
   const actorsStr = movie.actors || movie.actors_list || "";
@@ -78,22 +93,26 @@ export function mapMoviePayload(movie: Movie): MappedMovie {
     ? movie.slug
     : (title ? `${toSlug(title)}${movie.year ? `-${movie.year}` : ""}` : "");
 
-  return {
-    ...movie,
-    slug,
-    genres: genresStr,
-    directors: directorsStr,
-    actors: actorsStr,
-    isSeries,
-    displayYear: formatYear(movie.year, movie.year_end, isSeries, "N/A", movie.type),
-    posterUrl: getPosterUrl(slug),
-    displayOriginalTitle: origTitle || title,
-    hasOriginalTitle: hasOrig,
-    displayEpisodes: isSeries && movie.episodes ? `${movie.episodes} x` : "",
-    parsedActors: actorsStr ? actorsStr.split(",").map(a => a.trim()).filter(Boolean) : [],
-    parsedDirectors: directorsStr ? directorsStr.split(",").map(d => d.trim()).filter(Boolean) : [],
-    studioList: studiosStr ? studiosStr.split(",").map(s => s.trim()).filter(Boolean) : []
-  } as MappedMovie;
+  target.slug = slug;
+  target.genres = genresStr;
+  target.directors = directorsStr;
+  target.actors = actorsStr;
+  target.isSeries = isSeries;
+  target.displayYear = formatYear(movie.year, movie.year_end, isSeries, "N/A", movie.type);
+  target.posterUrl = getPosterUrl(slug);
+  target.displayOriginalTitle = origTitle || title;
+  target.hasOriginalTitle = Boolean(origTitle || title);
+  target.displayEpisodes = isSeries && movie.episodes ? `${movie.episodes} x` : "";
+  target.parsedActors = splitCsvList(actorsStr);
+  target.parsedDirectors = splitCsvList(directorsStr);
+  target.studioList = splitCsvList(studiosStr);
+
+  return target as unknown as MappedMovie;
+}
+
+// Coge los datos brutos de la base de datos y los pone bonitos para usarlos en la web
+export function mapMoviePayload(movie: Movie): MappedMovie {
+  return assignMappedMovieFields({ ...movie }, movie);
 }
 
 
@@ -326,8 +345,18 @@ export function setupExternalLink(
 // Hace que un botón dé un pequeño "saltito" al pulsarlo
 export const triggerPopAnimation = (element: HTMLElement | null): void => {
   if (!element) return;
+  if (typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+  if (typeof element.animate === "function") {
+    element.getAnimations?.().forEach((anim) => {
+      if (anim.id === "vc-pop") anim.cancel();
+    });
+    element.animate(
+      [{ transform: "scale(1)" }, { transform: "scale(1.1)" }, { transform: "scale(1)" }],
+      { duration: 220, easing: "cubic-bezier(0.22, 1, 0.36, 1)", id: "vc-pop" }
+    );
+    return;
+  }
   element.classList.remove("pop-animation");
-  void element.offsetWidth; // Fuerza al navegador a reiniciar la animación
   element.classList.add("pop-animation");
   element.addEventListener("animationend", () => element.classList.remove("pop-animation"), { once: true });
 };
@@ -499,5 +528,17 @@ export function getRandomSubarray<T>(arr: readonly T[], size: number): T[] {
     copy[j] = temp;
   }
   return copy.slice(0, count);
+}
+
+/**
+ * Cede el control al hilo principal (Scheduler Prioritized Task Scheduling con fallback macrotask)
+ * para mantener fotogramas responsivos (< 16 ms) durante construcciones de DOM extensas.
+ */
+export function yieldToMain(): Promise<void> {
+  const navScheduler = (globalThis as { scheduler?: { yield?: () => Promise<void> } }).scheduler;
+  if (navScheduler && typeof navScheduler.yield === "function") {
+    return navScheduler.yield();
+  }
+  return new Promise<void>((resolve) => setTimeout(resolve, 0));
 }
 

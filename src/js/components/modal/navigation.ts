@@ -117,7 +117,7 @@ export function prefetchAdjacentModalImages(
   const currentIndex = cards.findIndex(c => c.dataset.movieId === currentId);
   if (currentIndex === -1) return;
 
-  const adjacentIndices = [currentIndex - 1, currentIndex + 1];
+  const adjacentIndices = [currentIndex + 1, currentIndex - 1, currentIndex + 2];
   for (const idx of adjacentIndices) {
     if (idx >= 0 && idx < cards.length) {
       const adjacentCard = cards[idx] as MovieCardElement;

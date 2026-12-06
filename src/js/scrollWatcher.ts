@@ -17,6 +17,8 @@ import { getCurrentPage, getTotalMovies, getActiveFilters } from "./state.js";
 let isTicking = false;
 let lastScrollY = 0;
 let scrollIdleTimer: ReturnType<typeof setTimeout> | null = null;
+let scrollInteractionTimer: ReturnType<typeof setTimeout> | null = null;
+let isScrollingActive = false;
 let scrollRafId: number | null = null;
 let scrollLifecycleGen = 0;
 let isScrollWatcherActive = false;
@@ -25,6 +27,23 @@ let isScrollWatcherActive = false;
  * Manejador principal de scroll pasivo y desacoplado del hilo principal.
  */
 function handleGlobalScroll(): void {
+  if (!isScrollingActive && typeof document !== "undefined" && document.body) {
+    document.body.classList.add("is-scrolling");
+    isScrollingActive = true;
+  }
+  if (scrollInteractionTimer) {
+    clearTimeout(scrollInteractionTimer);
+  }
+  const scrollGen = scrollLifecycleGen;
+  scrollInteractionTimer = setTimeout(() => {
+    scrollInteractionTimer = null;
+    if (scrollGen !== scrollLifecycleGen) return;
+    isScrollingActive = false;
+    if (typeof document !== "undefined" && document.body) {
+      document.body.classList.remove("is-scrolling");
+    }
+  }, 120);
+
   if (scrollIdleTimer) {
     clearTimeout(scrollIdleTimer);
     scrollIdleTimer = null;
@@ -123,6 +142,15 @@ export function disposeScrollWatcher(): void {
   if (scrollIdleTimer) {
     clearTimeout(scrollIdleTimer);
     scrollIdleTimer = null;
+  }
+
+  if (scrollInteractionTimer) {
+    clearTimeout(scrollInteractionTimer);
+    scrollInteractionTimer = null;
+  }
+  isScrollingActive = false;
+  if (typeof document !== "undefined" && document.body) {
+    document.body.classList.remove("is-scrolling");
   }
 
   if (scrollRafId !== null && typeof cancelAnimationFrame === "function") {

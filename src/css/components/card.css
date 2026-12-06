@@ -106,7 +106,7 @@
       will-change: transform;
     }
 
-    &:not(.person-card):is(:hover, :has(.flip-card-inner.is-flipped)) {
+    &:not(.person-card):is(:hover, .is-flipped) {
       outline: 2px solid var(--color-brand-gold, #d4a347);
       outline-offset: 4px;
       border-radius: var(--radius-xl);
@@ -219,17 +219,16 @@
   }
 }
 
-/* Efecto de carga LQIP (Blur suave y progresivo) - 380ms */
+/* Efecto de carga LQIP sin filtros GPU costosos durante el scroll */
 .movie-card:not(.is-quick-view) :is(.flip-card-front, .person-card) img.lazy-lqip {
-  filter: blur(10px);
-  transform: scale(1.05);
-  will-change: filter, transform;
-  transition: filter 380ms cubic-bezier(0.25, 0.1, 0.25, 1),
-    transform 380ms cubic-bezier(0.25, 0.1, 0.25, 1);
+  will-change: auto;
+}
 
-  &.loaded {
-    filter: blur(0);
-    transform: scale(1);
+/* Durante el scroll anulamos efectos visuales de hover sin bloquear clics reales */
+@media (hover: hover) and (pointer: fine) {
+  body.is-scrolling .grid-container .movie-card:hover {
+    transform: none;
+    outline: none;
     will-change: auto;
   }
 }
@@ -528,6 +527,10 @@ html.dark-mode {
  *  D. TRASERA: TÍTULOS, DURACIÓN Y ENLACES EXTERNOS
  * ================================================================= */
 
+.flip-card-back > :is(.back-meta-header, .ratings-container, .back-original-title-wrapper, .details-list) {
+  flex-shrink: 0;
+}
+
 .flip-card-back .ratings-container {
   margin-bottom: 4px;
 }
@@ -535,10 +538,9 @@ html.dark-mode {
 .back-original-title-wrapper {
   display: block;
   margin-top: 8px;
-  margin-bottom: 14px;
+  margin-bottom: 4px;
   padding-inline: 0;
   width: 100%;
-  min-height: 0;
   animation: fade-in-subtle 0.5s var(--ease-smooth-out) 0.2s backwards;
 
   & span {
@@ -647,7 +649,7 @@ html.dark-mode {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  margin-top: 14px;
+  margin-top: 0;
   margin-bottom: 7px;
   padding-top: 10px;
   border-top: 1px solid var(--color-border);
@@ -730,6 +732,8 @@ html.dark-mode {
 /* Áreas con Scroll y Degradado de desvanecimiento */
 .scrollable-content {
   position: relative;
+  flex: 1 1 0;
+  min-height: 0;
   overflow: hidden;
   transition: opacity var(--duration-normal) var(--ease-smooth-out),
     transform var(--duration-normal) var(--ease-smooth-out);
@@ -1181,6 +1185,11 @@ body.rotation-disabled .movie-card:not(.is-quick-view) {
     height: 100%;
     display: flex;
     flex-direction: column;
+
+    & .poster-overlay-guard:focus-visible {
+      outline: 2px solid var(--color-focus);
+      outline-offset: 2px;
+    }
 
     & img {
       height: auto;

@@ -54,7 +54,7 @@
     </script>
 
   <!-- === 4. OPTIMIZACIÓN (RESOURCE HINTS) === -->
-  <link rel="preconnect" href="https://wibygecgfczcvaqewleq.supabase.co" crossorigin />
+  <link rel="dns-prefetch" href="https://wibygecgfczcvaqewleq.supabase.co" />
   <link rel="preload" href="/assets/fonts/Inter-Variable-v41.woff2" as="font" type="font/woff2" crossorigin />
 
   <!-- === 5. CSS CRÍTICO === -->
@@ -1025,6 +1025,11 @@
             </div>
           </div>
         </div>
+      </div>
+    </div>
+  </template>
+
+  <template id="movie-card-back-template">
         <div class="flip-card-back">
           <div class="back-meta-header">
             <div class="episode-duration-group">
@@ -1110,8 +1115,6 @@
             +
           </button>
         </div>
-      </div>
-    </div>
   </template>
 
   <template id="person-card-template">

@@ -398,7 +398,7 @@ export async function handleMyListToggle(): Promise<void> {
   appEvents.emit("updateSidebarUI");
   appEvents.emit("uiActionTriggered");
   tryCloseMobileDrawer();
-  await loadAndRenderMovies(1);
+  await loadAndRenderMovies(1, { allowViewCache: true });
 }
 
 function clearActiveSearchTerm(): void {
@@ -433,7 +433,7 @@ export async function handleFilterChangeOptimistic(
       appEvents.emit("uiActionTriggered");
 
       try {
-        await loadAndRenderMovies(1);
+        await loadAndRenderMovies(1, { allowViewCache: true });
       } catch (error: unknown) {
         if ((error as Error)?.name !== "AbortError") showToast("Error al cargar filmografía combinada.", "error");
         setFilter('actor', previousFilters.actor);
@@ -465,7 +465,7 @@ export async function handleFilterChangeOptimistic(
     appEvents.emit("uiActionTriggered");
 
     try {
-      await loadAndRenderMovies(1);
+      await loadAndRenderMovies(1, { allowViewCache: true });
     } catch (error: unknown) {
       if ((error as Error)?.name !== "AbortError") showToast("Error al cargar filmografía.", "error");
     }
@@ -501,7 +501,7 @@ export async function handleFilterChangeOptimistic(
   const targetPage = isYearFilter ? getCurrentPage() : 1;
 
   try {
-    await loadAndRenderMovies(targetPage, { isYearFilter });
+    await loadAndRenderMovies(targetPage, { isYearFilter, allowViewCache: true });
   } catch (error: unknown) {
     if ((error as Error)?.name === "AbortError") return;
     if (import.meta.env.DEV) console.error("Fallo al aplicar filtro:", error);
@@ -540,7 +540,7 @@ export async function handleToggleExcludedFilterOptimistic(type: string, value: 
 
   renderFilterPills();
   try {
-    await loadAndRenderMovies(1);
+    await loadAndRenderMovies(1, { allowViewCache: true });
   } catch (error: unknown) {
     if ((error as Error)?.name === "AbortError") return;
     showToast(`No se pudo aplicar el filtro de exclusión.`, "error");

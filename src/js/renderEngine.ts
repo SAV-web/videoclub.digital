@@ -35,6 +35,7 @@ import {
   updateHeaderPaginationState,
   updateTypeFilterUI,
   updateTotalResultsUI,
+  updateLandingHeroVisibility,
   showToast
 } from "./ui.js";
 
@@ -294,8 +295,21 @@ function syncActivePersonCollaborators(
   }
 }
 
-function applyRestoreScroll(restoreScrollY: number | null): void {
-  window.scrollTo({ top: restoreScrollY !== null ? restoreScrollY : 0, behavior: "auto" });
+function applyRestoreScroll(restoreScrollY: number | null, currentScrollYHint?: number): void {
+  if (restoreScrollY === null) {
+    const y = currentScrollYHint ?? (typeof window !== "undefined" ? window.scrollY : 0);
+    if (y === 0) return;
+    window.scrollTo({ top: 0, behavior: "auto" });
+    return;
+  }
+  const targetY = restoreScrollY;
+  if (typeof requestAnimationFrame === "function") {
+    requestAnimationFrame(() => {
+      window.scrollTo({ top: targetY, behavior: "auto" });
+    });
+  } else {
+    window.scrollTo({ top: targetY, behavior: "auto" });
+  }
 }
 
 function tryRestoreFromGridCache(
@@ -309,11 +323,20 @@ function tryRestoreFromGridCache(
   const cachedSnapshot = gridViewCache.get(targetViewKey);
   if (!cachedSnapshot || !dom.gridContainer) return false;
 
+  const preMutationScrollY = typeof window !== "undefined" ? window.scrollY : 0;
   gridViewCache.delete(targetViewKey);
   captureOutgoingViewSnapshot(targetViewKey);
 
   setCurrentPage(page);
   updateUrl({ replace: replaceHistory });
+  let effectiveScrollY = preMutationScrollY;
+  if (restoreScrollY === null && preMutationScrollY > 0) {
+    window.scrollTo({ top: 0, behavior: "auto" });
+    effectiveScrollY = 0;
+  } else if (restoreScrollY !== null) {
+    effectiveScrollY = restoreScrollY;
+  }
+  updateLandingHeroVisibility(effectiveScrollY);
   updateTypeFilterUI(targetFilters.mediaType as "movies" | "series" | "all");
   updatePageTitle(cachedSnapshot.movies);
 
@@ -325,10 +348,10 @@ function tryRestoreFromGridCache(
   restoreGridNodes(dom.gridContainer, cachedSnapshot.fragment);
 
   if (cachedSnapshot.totalMovies >= 0) {
-    applyResolvedTotal(cachedSnapshot.totalMovies, cachedSnapshot.movies, cachedSnapshot.hasVip, cachedSnapshot.vipData);
+    applyResolvedTotal(cachedSnapshot.totalMovies, cachedSnapshot.movies, cachedSnapshot.hasVip, cachedSnapshot.vipData, effectiveScrollY);
   } else {
     setTotalMovies(-1);
-    updateTotalResultsUI(-1);
+    updateTotalResultsUI(-1, effectiveScrollY);
     scheduleInitialSeo(cachedSnapshot.movies, cachedSnapshot.movies.length);
     if (dom.paginationContainer) dom.paginationContainer.textContent = "";
     const baseLimit = isWallMode ? CONFIG.WALL_MODE_ITEMS_PER_PAGE : CONFIG.ITEMS_PER_PAGE;
@@ -361,7 +384,9 @@ function tryRestoreFromGridCache(
     isCleanHome: cachedSnapshot.isCleanHome,
   };
 
-  applyRestoreScroll(restoreScrollY);
+  if (restoreScrollY !== null) {
+    applyRestoreScroll(restoreScrollY);
+  }
   document.body.classList.remove(CSS_CLASSES.IS_FETCHING);
   dom.gridContainer.classList.remove(CSS_CLASSES.IS_FETCHING);
   dom.gridContainer.setAttribute("aria-busy", "false");
@@ -576,6 +601,7 @@ export async function loadAndRenderMovies(
 
   setCurrentPage(page);
   updateUrl({ replace: replaceHistory });
+  updateLandingHeroVisibility();
   updatePageTitle();
 
   document.body.classList.add(CSS_CLASSES.IS_FETCHING);
@@ -679,9 +705,14 @@ export async function loadAndRenderMovies(
       vipData.total = effectiveTotal;
     }
 
+    if (restoreScrollY === null && typeof window !== "undefined" && window.scrollY > 0) {
+      window.scrollTo({ top: 0, behavior: "auto" });
+    }
     await updateDomWithResults(movies, effectiveTotal, vipData, confirmedHasVip, fetchLimit, fetchOffset);
     syncActivePersonCollaborators(getActiveFilters(), unprunedPageMovies || movies, effectiveTotal, page);
-    applyRestoreScroll(restoreScrollY);
+    if (restoreScrollY !== null) {
+      applyRestoreScroll(restoreScrollY);
+    }
 
     if (effectiveTotal < 0 && !signal.aborted) {
       fetchMovies(activeFilters, page, fetchLimit, signal, true, fetchOffset)
@@ -721,10 +752,11 @@ function applyResolvedTotal(
   exactTotal: number,
   movies: MappedMovie[],
   hasVip: boolean,
-  vipData: VipData | null
+  vipData: VipData | null,
+  preMeasuredScrollY?: number
 ): void {
   setTotalMovies(exactTotal);
-  updateTotalResultsUI(exactTotal);
+  updateTotalResultsUI(exactTotal, preMeasuredScrollY);
   scheduleInitialSeo(movies, exactTotal);
 
   if (vipData && (vipData.type === "collection" || vipData.type === "studio")) {
@@ -767,6 +799,7 @@ async function updateDomWithResults(
   const baseLimit = isWallMode ? CONFIG.WALL_MODE_ITEMS_PER_PAGE : CONFIG.ITEMS_PER_PAGE;
   const firstPageLimit = isWallMode ? CONFIG.WALL_MODE_DYNAMIC_PAGE_SIZE_LIMIT : CONFIG.DYNAMIC_PAGE_SIZE_LIMIT;
   const currentViewKey = buildViewKey(activeFilters, currentPage, isWallMode);
+  const preMutationScrollY = typeof window !== "undefined" ? window.scrollY : 0;
 
   captureOutgoingViewSnapshot(currentViewKey);
   updatePageTitle(movies);
@@ -774,7 +807,7 @@ async function updateDomWithResults(
   if (movies.length === 0) {
     lastRenderedViewMeta = null;
     setTotalMovies(0);
-    updateTotalResultsUI(0);
+    updateTotalResultsUI(0, preMutationScrollY);
     scheduleInitialSeo([], 0);
     renderNoResults(dom.gridContainer, dom.paginationContainer, activeFilters);
     updateHeaderPaginationState(1, 0);
@@ -820,11 +853,11 @@ async function updateDomWithResults(
   };
 
   if (totalMovies >= 0) {
-    applyResolvedTotal(totalMovies, movies, hasVip, vipData);
+    applyResolvedTotal(totalMovies, movies, hasVip, vipData, preMutationScrollY);
   } else {
     // Si el total aún no se conoce, mantenemos estado provisional seguro sin romper la interfaz
     setTotalMovies(-1);
-    updateTotalResultsUI(-1);
+    updateTotalResultsUI(-1, preMutationScrollY);
     scheduleInitialSeo(movies, movies.length);
     if (dom.paginationContainer) dom.paginationContainer.textContent = "";
     if (dom.headerPrevBtn) dom.headerPrevBtn.disabled = currentPage <= 1;

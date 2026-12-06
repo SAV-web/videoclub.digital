@@ -462,14 +462,15 @@ export function populateModalContent(options: PopulateModalOptions): void {
 
     populatePersonFields(cardClone, movie);
 
+    // Ajustar el fragmento aún desconectado del DOM vivo para evitar invalidaciones innecesarias
+    const personFront = cardClone.querySelector<HTMLElement>(".quick-view-media");
+    if (personFront) {
+      personFront.classList.remove("poster-compact");
+    }
+
     // Montaje
     content.textContent = "";
     content.appendChild(clone);
-    const personFront = cardClone.querySelector<HTMLElement>(".quick-view-media");
-    if (personFront) {
-      personFront.scrollTop = 0;
-      personFront.classList.remove("poster-compact");
-    }
     updateNavButtons(modalId, contextCards);
   } else {
     // --- CAPA PELÍCULA ---
@@ -478,19 +479,15 @@ export function populateModalContent(options: PopulateModalOptions): void {
     setupModalDetails(nodes, movie);
     setupCardRatings(cardClone, movie);
 
-    // Montaje
-    content.textContent = "";
-    content.scrollTop = 0;
-    content.appendChild(clone);
+    // Limpiar modificadores en el clon antes de insertarlo; los nodos recién clonados ya parten con scrollTop = 0
     const initialFront = cardClone.querySelector<HTMLElement>(".quick-view-media");
     if (initialFront) {
-      initialFront.scrollTop = 0;
       initialFront.classList.remove("poster-compact");
     }
-    const initialBack = cardClone.querySelector<HTMLElement>(".quick-view-details");
-    if (initialBack) {
-      initialBack.scrollTop = 0;
-      }
+
+    // Montaje
+    content.textContent = "";
+    content.appendChild(clone);
 
     // Inicializar interactividad básica
     updateCardUI(cardClone);
