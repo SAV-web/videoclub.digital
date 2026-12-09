@@ -18,6 +18,15 @@ export interface StudioConfig {
 export const POSTER_BASE_URL = "/posters/";
 export const PROFILE_BASE_URL = "/vips/";
 
+export const SEARCH_INPUT_MAX_LENGTHS: Record<string, number> = {
+  searchTerm: 80,
+  director: 50,
+  actor: 50,
+  actor2: 50,
+  country: 30,
+  genre: 25,
+};
+
 export const SHARED_CONFIG = {
   YEAR_MIN: 1900,
   YEAR_MAX: new Date().getFullYear(),

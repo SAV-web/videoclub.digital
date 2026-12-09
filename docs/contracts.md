@@ -50,7 +50,7 @@ $$\text{https://videoclub.digital/}\{\text{persona}\}\text{/}\{\text{género}\}\
    - `year`: Rango numérico (`"1995"`, `"1990-2005"`, `"2011-"`, `"-1970"`), acotado a `[CONFIG.YEAR_MIN, CONFIG.YEAR_MAX]` (ej. 1900 a año en curso).
      - *Distinción de contrato:* `CONFIG.YEAR_MIN = 1900` acota la barra deslizadora y filtros URL para optimizar la ergonomía de navegación comercial; la prueba de integridad de datos en PostgreSQL (`movies_year_range_valid`) admite desde 1888 (*Roundhay Garden Scene*) hasta 2100 para preservar obras pioneras del cine sin truncar la base de datos.
    - `sort` (alias `orden`): Slugs amigables (`recientes`, `antiguas`, `nota-fa`, `nota-imdb`, `votos-fa`, `votos-imdb`) o crudos (`year,desc`...). Si es desconocido, cae a `relevance,asc`.
-   - `search` (alias `buscar`, `q`): Cadena de texto libre normalizada con `.trim()`.
+   - `search` (alias `buscar`, `q`): Cadena de texto libre normalizada con `.trim()` y acotada a `80` caracteres (`SEARCH_INPUT_MAX_LENGTHS` en `src/shared/constants.ts`, junto con `50` para `director`/`actor`, `30` para `country` y `25` para `genre`).
    - `type`: Modo de medio restringido a `'all' | 'movies' | 'series'`.
    - `p` (alias `page`): Entero finito $\ge 1$.
    - `list`: Modo de lista privada (`'rated' | 'watchlist' | 'mixed'`).

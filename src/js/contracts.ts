@@ -6,7 +6,7 @@
 // y evita que datos inválidos se propaguen por la UI.
 // =================================================================
 
-import { CONFIG, DEFAULTS, TEXT_FILTER_KEYS } from "./constants.js";
+import { CONFIG, DEFAULTS, TEXT_FILTER_KEYS, SEARCH_INPUT_MAX_LENGTHS } from "./constants.js";
 import { ActiveFilters, Movie, UserMovieEntry } from "./types.js";
 import {
   toSlug,
@@ -259,6 +259,16 @@ export function normalizeNullableText(value: unknown): string | null {
   return text.length > 0 ? text : null;
 }
 
+function normalizeBoundedText(value: unknown, maxLength?: number): string {
+  const text = normalizeTextValue(value);
+  return maxLength && text.length > maxLength ? text.slice(0, maxLength).trimEnd() : text;
+}
+
+function normalizeBoundedNullableText(value: unknown, maxLength?: number): string | null {
+  const text = normalizeBoundedText(value, maxLength);
+  return text.length > 0 ? text : null;
+}
+
 // Los mapas canónicos de slugs (GENRE_SLUG_MAP, COUNTRY_SLUG_MAP, STUDIO_SLUGS, SELECTION_SLUGS)
 // y sus funciones asociadas se gestionan de forma centralizada en ../shared/slugs.js y se re-exportan arriba.
 
@@ -477,15 +487,15 @@ export function normalizeFilterValue(key: string, value: unknown): unknown {
   if (key === "studio") return normalizeStudioCode(value);
   if (key === "selection") return normalizeSelectionCode(value);
   if (LIST_FILTER_KEYS.has(key)) return normalizeStringList(value);
-  if (key === "searchTerm") return normalizeTextValue(value);
-  if (TEXT_FILTER_KEYS.has(key)) return normalizeNullableText(value);
+  if (key === "searchTerm") return normalizeBoundedText(value, SEARCH_INPUT_MAX_LENGTHS.searchTerm);
+  if (TEXT_FILTER_KEYS.has(key)) return normalizeBoundedNullableText(value, SEARCH_INPUT_MAX_LENGTHS[key]);
   return value;
 }
 
 export function normalizeActiveFilters(filters: Partial<ActiveFilters> = {}): ActiveFilters {
-  let director = normalizeNullableText(filters.director);
-  let actor = normalizeNullableText(filters.actor);
-  let actor2 = normalizeNullableText(filters.actor2);
+  let director = normalizeBoundedNullableText(filters.director, SEARCH_INPUT_MAX_LENGTHS.director);
+  let actor = normalizeBoundedNullableText(filters.actor, SEARCH_INPUT_MAX_LENGTHS.actor);
+  let actor2 = normalizeBoundedNullableText(filters.actor2, SEARCH_INPUT_MAX_LENGTHS.actor2);
 
   if (!actor && actor2) {
     actor = actor2;
@@ -511,10 +521,10 @@ export function normalizeActiveFilters(filters: Partial<ActiveFilters> = {}): Ac
       : (director ? "director" : (actor ? "actor" : null));
 
   return {
-    searchTerm: normalizeTextValue(filters.searchTerm),
-    genre: normalizeNullableText(filters.genre),
+    searchTerm: normalizeBoundedText(filters.searchTerm, SEARCH_INPUT_MAX_LENGTHS.searchTerm),
+    genre: normalizeBoundedNullableText(filters.genre, SEARCH_INPUT_MAX_LENGTHS.genre),
     year: normalizeYearRange(filters.year),
-    country: normalizeNullableText(filters.country),
+    country: normalizeBoundedNullableText(filters.country, SEARCH_INPUT_MAX_LENGTHS.country),
     director,
     actor,
     actor2,

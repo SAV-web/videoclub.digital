@@ -622,7 +622,7 @@
               <div id="genres-list-container" class="bento-grid"></div>
               <form class="sidebar-filter-form" data-filter-type="genre">
                 <input type="text" placeholder="Otro género..." class="sidebar-filter-input bento-input"
-                  aria-label="Filtrar por género" enterkeyhint="search" autocapitalize="none" spellcheck="false" />
+                  maxlength="25" aria-label="Filtrar por género" enterkeyhint="search" autocapitalize="none" spellcheck="false" />
                 <span class="sidebar-input-icon sidebar-input-icon--idle" aria-hidden="true">
                   <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
                     <use href="#icon-search"></use>
@@ -645,7 +645,7 @@
               <div id="countries-list-container" class="bento-grid"></div>
               <form class="sidebar-filter-form" data-filter-type="country">
                 <input type="text" placeholder="Otro país..." class="sidebar-filter-input bento-input"
-                  aria-label="Filtrar por país" enterkeyhint="search" autocapitalize="none" spellcheck="false" />
+                  maxlength="30" aria-label="Filtrar por país" enterkeyhint="search" autocapitalize="none" spellcheck="false" />
                 <span class="sidebar-input-icon sidebar-input-icon--idle" aria-hidden="true">
                   <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
                     <use href="#icon-search"></use>
@@ -668,7 +668,7 @@
               <div id="directors-list-container"></div>
               <form class="sidebar-filter-form" data-filter-type="director">
                 <input type="text" placeholder="Otro director..." class="sidebar-filter-input bento-input"
-                  aria-label="Filtrar por director" enterkeyhint="search" autocapitalize="none" spellcheck="false" />
+                  maxlength="50" aria-label="Filtrar por director" enterkeyhint="search" autocapitalize="none" spellcheck="false" />
                 <span class="sidebar-input-icon sidebar-input-icon--idle" aria-hidden="true">
                   <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
                     <use href="#icon-search"></use>
@@ -691,7 +691,7 @@
               <div id="actors-list-container"></div>
               <form class="sidebar-filter-form" data-filter-type="actor">
                 <input type="text" placeholder="Otro actor..." class="sidebar-filter-input bento-input"
-                  aria-label="Filtrar por actor" enterkeyhint="search" autocapitalize="none" spellcheck="false" />
+                  maxlength="50" aria-label="Filtrar por actor" enterkeyhint="search" autocapitalize="none" spellcheck="false" />
                 <span class="sidebar-input-icon sidebar-input-icon--idle" aria-hidden="true">
                   <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
                     <use href="#icon-search"></use>
@@ -813,7 +813,7 @@
         </div>
         <div class="search-and-theme-group">
           <form id="search-form" class="search-form" role="search">
-            <input id="search-input" type="search" autocomplete="off" aria-label="Buscar películas" title="Buscar (B o Ctrl+K)"
+            <input id="search-input" type="search" autocomplete="off" maxlength="80" aria-label="Buscar películas" title="Buscar (B o Ctrl+K)"
               enterkeyhint="search" autocapitalize="none" spellcheck="false" />
             <svg class="search-icon search-icon--idle" xmlns="http://www.w3.org/2000/svg" width="24" height="24"
               viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"

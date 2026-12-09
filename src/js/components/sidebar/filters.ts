@@ -1,4 +1,4 @@
-import { CONFIG, ICONS, CSS_CLASSES, SELECTORS, FILTER_CONFIG, REGIONAL_GROUPS, DEFAULTS } from "../../constants.js";
+import { CONFIG, ICONS, CSS_CLASSES, SELECTORS, FILTER_CONFIG, REGIONAL_GROUPS, DEFAULTS, SEARCH_INPUT_MAX_LENGTHS } from "../../constants.js";
 import { debounce, triggerPopAnimation, createElement, triggerHapticFeedback, highlightAccentInsensitive, normalizeText, capitalizeWords } from "../../utils.js";
 import { fetchDirectorSuggestions, fetchActorSuggestions, fetchCountrySuggestions, fetchGenreSuggestions, getCachedPersonDetails, fetchPersonDetails, fetchMovies } from "../../api.js";
 import { getActiveFilters, setFilter, combinePersonFilter, toggleExcludedFilter, getActiveFilterCount, resetFiltersState, setSort, setMediaType, getCurrentPage, setSearchTerm, getTotalMovies, appEvents } from "../../state.js";
@@ -698,9 +698,16 @@ export function setupAutocompleteHandlers(): void {
       clearBtn.addEventListener("pointerdown", handleClearPointerDown);
     }
 
+    const maxInputLength = SEARCH_INPUT_MAX_LENGTHS[filterType] || 50;
+    if (typeof input.setAttribute === "function" && !input.getAttribute?.("maxlength")) {
+      input.setAttribute("maxlength", String(maxInputLength));
+    }
+
+    const getBoundedTerm = () => input.value.trim().slice(0, maxInputLength);
+
     const selectCandidate = async () => {
       if (isSubmitting) return;
-      const rawTerm = input.value.trim();
+      const rawTerm = getBoundedTerm();
       const resultsContainer = form.querySelector<HTMLElement>(SELECTORS.SIDEBAR_AUTOCOMPLETE_RESULTS);
       const hasRenderedItems = !!(resultsContainer && resultsContainer.children.length > 0);
 
@@ -777,12 +784,12 @@ export function setupAutocompleteHandlers(): void {
     form.addEventListener("submit", handleSubmit);
 
     const debouncedFetch = debounce(async () => {
-      const rawTerm = input.value.trim();
+      const rawTerm = getBoundedTerm();
       if (rawTerm.length < 3) { clearAllSidebarAutocomplete(); return; }
 
       const apiTerm = sanitizeSearchTerm(rawTerm);
       const suggestions = await fetcher(apiTerm);
-      if (input.value.trim() !== rawTerm) return;
+      if (getBoundedTerm() !== rawTerm) return;
       renderSidebarAutocomplete(form, suggestions, rawTerm);
     }, CONFIG.SEARCH_DEBOUNCE_DELAY);
 

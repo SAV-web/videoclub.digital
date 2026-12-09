@@ -29,6 +29,7 @@ import {
   IGNORED_ACTORS_SET,
   TEXT_FILTER_KEYS,
   REGIONAL_GROUPS,
+  SEARCH_INPUT_MAX_LENGTHS,
 } from "../shared/constants.js";
 import type { StudioConfig, RegionalGroup } from "../shared/constants.js";
 
@@ -41,6 +42,7 @@ export {
   IGNORED_ACTORS_SET,
   TEXT_FILTER_KEYS,
   REGIONAL_GROUPS,
+  SEARCH_INPUT_MAX_LENGTHS,
 };
 
 export type { StudioConfig, StudioConfig as StudioInfo, RegionalGroup };

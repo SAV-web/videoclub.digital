@@ -6,7 +6,7 @@
 // integración del sistema de autenticación y carga bajo demanda.
 // =================================================================
 import "../css/main.css";
-import { CONFIG, CSS_CLASSES, SELECTORS, DEFAULTS, ICONS } from "./constants.js";
+import { CONFIG, CSS_CLASSES, SELECTORS, DEFAULTS, ICONS, SEARCH_INPUT_MAX_LENGTHS } from "./constants.js";
 import {
   debounce,
   triggerPopAnimation,
@@ -134,7 +134,7 @@ async function handleMediaTypeToggle(event: Event): Promise<void> {
 async function handleSearchInput(): Promise<void> {
   clearToast();
   if (!dom.searchInput) return;
-  const searchTerm = dom.searchInput.value.trim();
+  const searchTerm = dom.searchInput.value.trim().slice(0, SEARCH_INPUT_MAX_LENGTHS.searchTerm);
   const currentSearchTerm = getActiveFilters().searchTerm;
 
   if (searchTerm === currentSearchTerm) return;

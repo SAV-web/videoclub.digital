@@ -217,7 +217,7 @@ export function renderNoResults(
   } else if (filters.myList === "rated") {
     msg = "Aún no has votado ninguna obra. Haz clic en las estrellas de cualquier ficha para valorarla.";
   } else if (filters.searchTerm) {
-    msg = `Prueba a simplificar tu búsqueda para "${filters.searchTerm}".`;
+    msg = "Prueba con otras palabras o revisa la ortografía.";
   } else if (hasFilters) {
     msg = "Intenta eliminar algunos filtros.";
   }
@@ -227,7 +227,7 @@ export function renderNoResults(
   div.appendChild(createElement("button", {
     id: "clear-filters-from-empty",
     className: "btn btn--outline",
-    textContent: filters.myList ? "Ver catálogo completo" : "Limpiar filtros"
+    textContent: filters.myList ? "Ver catálogo completo" : (filters.searchTerm ? "Limpiar búsqueda" : "Limpiar filtros")
   }));
 
   container.appendChild(div);

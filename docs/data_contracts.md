@@ -110,6 +110,9 @@ En [`database/etl/ingest.sql`](../database/etl/ingest.sql), tras procesar el sta
 SELECT * FROM public.run_data_tests();
 ```
 
+> [!TIP]
+> **Ejecución por bloques en Supabase Studio:** Si la ingesta actualiza miles de filas y supera el *timeout* HTTP del *proxy* del SQL Editor web (`"Unable to reach the server"`), ejecuta el script en tres pasos independientes: (1) `SELECT public.process_staging_data();`, (2) `REFRESH MATERIALIZED VIEW CONCURRENTLY ...` + sentencias `ANALYZE`, y (3) `SELECT * FROM public.run_data_tests();`.
+
 ### Paso 3: Integración Continua en GitHub Actions (DataOps Runner)
 Para garantizar que ninguna mutación en la base de datos quede sin auditar y que ningún despliegue suba datos corruptos, el script [`scripts/run-data-tests.mjs`](../scripts/run-data-tests.mjs) invoca `run_data_tests()` de forma desatendida mediante Supabase RPC:
 
