@@ -1,5 +1,5 @@
 // =================================================================
-//              SERVICE WORKER OPTIMIZADO (v2.2)
+//              SERVICE WORKER OPTIMIZADO (v2.3)
 // =================================================================
 
 const VERSION = "dev"; // Generado automáticamente en build time por swVersionPlugin en vite.config.js
@@ -10,6 +10,7 @@ const CACHE_DYNAMIC = `videoclub-dynamic-${VERSION}`;
 const CRITICAL_ASSETS = [
   "/",
   "/manifest.webmanifest",
+  "/flags.svg",
   "/assets/fonts/Inter-Variable-v41.woff2"
 ];
 
@@ -39,54 +40,69 @@ const cacheResponse = async (cacheName, request, response) => {
 };
 
 /**
- * ESTRATEGIA: Network First (Prioridad Red, fallback Caché)
- * Ideal para index.html para asegurar que siempre se carga la última versión de la app.
+ * ESTRATEGIA: Network First para el App Shell de la SPA (Prioridad Red, fallback a "/")
+ * - Online: entrega siempre el HTML fresco de Cloudflare (SPA o VIP SSR si coincide 1 segmento).
+ * - Solo actualiza la clave canónica "/" en CACHE_STATIC cuando la navegación es exactamente "/",
+ *   evitando duplicar copias de index.html por cada Pretty URL y garantizando que una ruta VIP SSR
+ *   nunca sobrescriba el App Shell de la SPA.
+ * - Offline: cualquier Pretty URL SPA (/drama/, /director/nolan/, etc.) cae limpiamente al shell "/".
  */
-async function networkFirst(request) {
+async function networkFirstSpaShell(request, pathname) {
   try {
     const networkResponse = await fetch(request);
-    cacheResponse(CACHE_STATIC, request, networkResponse.clone());
+    if (
+      pathname === "/" &&
+      networkResponse.ok &&
+      networkResponse.headers.get("Content-Type")?.includes("text/html")
+    ) {
+      cacheResponse(CACHE_STATIC, "/", networkResponse.clone());
+    }
     return networkResponse;
   } catch (error) {
-    const cachedResponse = await caches.match(request);
-    if (cachedResponse) return cachedResponse;
+    const cachedShell = await caches.match("/");
+    if (cachedShell) return cachedShell;
     throw error;
   }
 }
 
 /**
  * ESTRATEGIA: Stale While Revalidate (Caché rápido, actualiza en segundo plano)
- * Ideal para assets estáticos (CSS, JS, Fuentes).
+ * Ideal para assets estáticos (CSS, JS, Fuentes, SVG).
  */
 async function staleWhileRevalidate(request, cacheName = CACHE_DYNAMIC) {
   const cache = await caches.open(cacheName);
   const cachedResponse = await cache.match(request);
-  
-  const networkFetch = fetch(request).then(response => {
-    if (response.ok) {
-      cache.put(request, response.clone()).then(() => {
-        if (request.destination === 'image' || request.url.includes('/posters/') || request.url.includes('/vips/')) {
-          limitCacheSize(cacheName, 200);
-        }
-      });
-    }
-    return response;
-  });
+
+  const networkFetch = fetch(request)
+    .then((response) => {
+      if (response && response.status === 200 && (response.type === "basic" || response.type === "cors")) {
+        cache.put(request, response.clone()).then(() => {
+          if (request.destination === "image") {
+            limitCacheSize(cacheName, 200);
+          }
+        });
+      }
+      return response;
+    })
+    .catch((err) => {
+      if (cachedResponse) return cachedResponse;
+      throw err;
+    });
 
   return cachedResponse || networkFetch;
 }
 
 /**
  * ESTRATEGIA: Cache First (Prioridad Caché, fallback Red)
- * Ideal para imágenes estáticas (Pósters) que nunca cambian.
+ * Ideal para imágenes estáticas inmutables (Pósters y fotos VIP).
  */
 async function cacheFirst(request, cacheName = CACHE_DYNAMIC) {
   const cache = await caches.open(cacheName);
   const cachedResponse = await cache.match(request);
   if (cachedResponse) return cachedResponse;
-  
+
   const networkResponse = await fetch(request);
-  if (networkResponse.ok) {
+  if (networkResponse && networkResponse.status === 200 && (networkResponse.type === "basic" || networkResponse.type === "cors")) {
     cache.put(request, networkResponse.clone()).then(() => limitCacheSize(cacheName, 200));
   }
   return networkResponse;
@@ -135,56 +151,62 @@ self.addEventListener("fetch", (event) => {
   //   hacen bypass inmediato hacia la red nativa sin ser interceptadas ni almacenadas en caché.
   if (request.method !== 'GET' || !url.protocol.startsWith('http') || url.origin !== self.location.origin) return;
 
+  // 1b. Bypass inmediato para endpoints dinámicos/API, internos y metadatos de rastreo
+  // Evita congelar respuestas de /api/rest/* (Etapa 3) o /api/rpc/* bajo caché permanente del SW.
+  const lowerPath = url.pathname.toLowerCase();
+  if (
+    lowerPath.startsWith("/api/") ||
+    lowerPath.startsWith("/internal/") ||
+    lowerPath === "/sitemap.xml" ||
+    lowerPath === "/sitemap-index.xml" ||
+    lowerPath === "/robots.txt" ||
+    lowerPath === "/llms.txt" ||
+    lowerPath === "/llms-full.txt"
+  ) {
+    return;
+  }
+
   // 2. ESTRATEGIA: Navegación (HTML)
   if (request.mode === 'navigate') {
-    const lowerPath = url.pathname.toLowerCase();
-    const isSeoRoute = 
+    // Las rutas SEO SSR prefijadas del Edge nunca deben ser interceptadas ni cacheadas por el SW.
+    // Las rutas SPA de 1 segmento (/drama/, /espana/, /a24/, etc.) pasan por networkFirstSpaShell
+    // para soportar fallback offline a "/" sin sobrescribir jamás la clave canónica "/".
+    const isPrefixedSeoRoute =
       lowerPath.startsWith("/titulo/") ||
       lowerPath.startsWith("/genero/") ||
       lowerPath.startsWith("/pais/") ||
       lowerPath.startsWith("/estudio/") ||
-      lowerPath.startsWith("/seleccion/") ||
-      (lowerPath.split("/").filter(Boolean).length === 1 && !lowerPath.includes("."));
+      lowerPath.startsWith("/seleccion/");
 
-    // Las rutas SEO SSR del Edge nunca deben ser interceptadas ni cacheadas por el Service Worker
-    if (isSeoRoute) {
+    if (isPrefixedSeoRoute) {
       return;
     }
 
-    event.respondWith(networkFirst(request));
+    event.respondWith(networkFirstSpaShell(request, lowerPath));
     return;
   }
 
   // 3. ESTRATEGIA: Imágenes de Catálogo (Posters y VIPs)
-  if (url.pathname.startsWith("/posters/") || url.pathname.startsWith("/vips/")) {
+  if (lowerPath.startsWith("/posters/") || lowerPath.startsWith("/vips/")) {
     event.respondWith(cacheFirst(request, CACHE_DYNAMIC));
     return;
   }
 
-  // 4. ESTRATEGIA: Assets Estáticos (JS, CSS, Fuentes, Iconos)
+  // 4. ESTRATEGIA: Assets Estáticos (JS, CSS, Fuentes, Iconos y Sprites SVG externos)
   if (
     request.destination === "script" ||
     request.destination === "style" ||
     request.destination === "image" ||
-    request.destination === "font"
+    request.destination === "font" ||
+    lowerPath.endsWith(".svg") ||
+    lowerPath === "/manifest.webmanifest"
   ) {
     event.respondWith(staleWhileRevalidate(request, CACHE_DYNAMIC));
     return;
   }
 
-  // 5. Fallback por defecto (Cache First simple)
-  event.respondWith(
-    caches.match(request).then((response) => {
-      return response || fetch(request).then((networkResponse) => {
-        return caches.open(CACHE_DYNAMIC).then((cache) => {
-          if (networkResponse.ok) {
-            cache.put(request, networkResponse.clone());
-          }
-          return networkResponse;
-        });
-      });
-    })
-  );
+  // 5. Resto de peticiones same-origin: pasar directo a red sin contaminar caché dinámica
+  return;
 });
 
 // --- 7. BACKGROUND SYNC (Sincronización en segundo plano) ---

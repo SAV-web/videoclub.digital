@@ -30,10 +30,8 @@ function inlineSvgSpritesPlugin() {
     transformIndexHtml(html) {
       const srcDir = path.resolve(__dirname, 'src');
       const spritePath = path.join(srcDir, 'sprite.svg');
-      const flagsPath = path.join(srcDir, 'flags.svg');
-      
+
       let spriteSymbols = '';
-      let flagsSymbols = '';
 
       if (fs.existsSync(spritePath)) {
         spriteSymbols = fs.readFileSync(spritePath, 'utf-8')
@@ -45,17 +43,8 @@ function inlineSvgSpritesPlugin() {
           .trim();
       }
 
-      if (fs.existsSync(flagsPath)) {
-        flagsSymbols = fs.readFileSync(flagsPath, 'utf-8')
-          .replace(/<\?xml[^>]*\?>/gi, '')
-          .replace(/<!--[\s\S]*?-->/g, '')
-          .replace(/<svg[^>]*>/i, '')
-          .replace(/<\/svg>\s*$/i, '')
-          .replace(/^\s*[\r\n]/gm, '')
-          .trim();
-      }
-
-      const inlinedSvg = `\n  <svg xmlns="http://www.w3.org/2000/svg" style="display: none;" aria-hidden="true">\n${spriteSymbols}\n${flagsSymbols}\n  </svg>\n`;
+      // flags.svg (~23 KB) se sirve como asset externo cacheado (/flags.svg) en lugar de inflar index.html
+      const inlinedSvg = `\n  <svg xmlns="http://www.w3.org/2000/svg" style="display: none;" aria-hidden="true">\n${spriteSymbols}\n  </svg>\n`;
 
       return html.replace('<body>', `<body>${inlinedSvg}`);
     }

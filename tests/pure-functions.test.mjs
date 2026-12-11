@@ -371,6 +371,75 @@ describe("state.ts (Contador y Gestor de Watchlist)", () => {
 });
 
 describe("public/sw.js (Service Worker Interceptor & Origin Isolation)", () => {
+  function loadSwSandbox({ fetchImpl } = {}) {
+    const swCode = fs.readFileSync("public/sw.js", "utf8");
+    const listeners = {};
+    const stores = new Map();
+
+    const getStore = (name) => {
+      if (!stores.has(name)) stores.set(name, new Map());
+      return stores.get(name);
+    };
+    const keyOf = (req) => (typeof req === "string" ? req : req.url);
+
+    const mockCaches = {
+      open: async (name) => {
+        const store = getStore(name);
+        return {
+          addAll: async (urls) => {
+            for (const u of urls) {
+              store.set(u, new Response(`cached:${u}`, { status: 200, headers: { "Content-Type": "text/html" } }));
+            }
+          },
+          match: async (req) => {
+            const val = store.get(keyOf(req));
+            return val ? val.clone() : undefined;
+          },
+          put: async (req, res) => {
+            store.set(keyOf(req), res.clone());
+          },
+          keys: async () => Array.from(store.keys()),
+          delete: async (k) => store.delete(keyOf(k)),
+        };
+      },
+      match: async (req) => {
+        const k = keyOf(req);
+        for (const store of stores.values()) {
+          if (store.has(k)) return store.get(k).clone();
+        }
+        return undefined;
+      },
+      keys: async () => Array.from(stores.keys()),
+      delete: async (name) => stores.delete(name),
+    };
+
+    const mockSelf = {
+      location: { origin: "https://videoclub.digital" },
+      addEventListener: (type, fn) => {
+        listeners[type] = fn;
+      },
+      clients: { claim: () => Promise.resolve(), matchAll: async () => [] },
+      skipWaiting: () => Promise.resolve(),
+    };
+
+    const mockFetch = fetchImpl || (async () => new Response("ok", { status: 200 }));
+    const runner = new Function("self", "caches", "fetch", "URL", "Response", "Request", swCode);
+    runner(mockSelf, mockCaches, mockFetch, URL, Response, Request);
+
+    const dispatchFetch = (req) => {
+      let responded = null;
+      listeners.fetch({
+        request: req,
+        respondWith: (p) => {
+          responded = Promise.resolve(p);
+        },
+      });
+      return responded;
+    };
+
+    return { listeners, stores, mockCaches, dispatchFetch };
+  }
+
   test("sw.js aplica aislamiento estricto por origen (url.origin !== self.location.origin)", () => {
     const swCode = fs.readFileSync("public/sw.js", "utf8");
     assert.match(
@@ -383,6 +452,75 @@ describe("public/sw.js (Service Worker Interceptor & Origin Isolation)", () => {
       /request\.method !== ['"]GET['"]/,
       "Debe descartar métodos no-GET",
     );
+  });
+
+  test("sw.js hace bypass en /api/*, rutas SEO prefijadas, cross-origin y métodos no-GET", () => {
+    const { dispatchFetch } = loadSwSandbox();
+
+    assert.equal(dispatchFetch({ url: "https://videoclub.digital/api/rest/studios?limit=1", method: "GET", mode: "cors", destination: "" }), null);
+    assert.equal(dispatchFetch({ url: "https://videoclub.digital/api/rpc/search_movies_offset", method: "POST", mode: "cors", destination: "" }), null);
+    assert.equal(dispatchFetch({ url: "https://videoclub.digital/titulo/chernobyl-2019/", method: "GET", mode: "navigate", destination: "document" }), null);
+    assert.equal(dispatchFetch({ url: "https://videoclub.digital/genero/sci-fi/", method: "GET", mode: "navigate", destination: "document" }), null);
+    assert.equal(dispatchFetch({ url: "https://evil.example/script.js", method: "GET", mode: "cors", destination: "script" }), null);
+  });
+
+  test("sw.js unifica el App Shell bajo '/' sin duplicar Pretty URLs y soporta fallback offline en /drama/ y /director/nolan/", async () => {
+    let online = true;
+    const makeBrowserResponse = (body, init) => {
+      const res = new Response(body, init);
+      Object.defineProperty(res, "type", { value: "basic" });
+      const origClone = res.clone.bind(res);
+      res.clone = () => {
+        const cloned = origClone();
+        Object.defineProperty(cloned, "type", { value: "basic" });
+        return cloned;
+      };
+      return res;
+    };
+
+    const { listeners, stores, dispatchFetch } = loadSwSandbox({
+      fetchImpl: async (req) => {
+        if (!online) throw new Error("Offline");
+        const u = new URL(req.url);
+        const body = u.pathname === "/" ? "<html>SPA_SHELL_ROOT</html>" : `<html>NET_${u.pathname}</html>`;
+        return makeBrowserResponse(body, { status: 200, headers: { "Content-Type": "text/html; charset=utf-8" } });
+      },
+    });
+
+    // 1. Instalar SW (precachea '/', '/flags.svg', etc.)
+    let installPromise;
+    listeners.install({ waitUntil: (p) => { installPromise = p; } });
+    await installPromise;
+    const staticStore = stores.get("videoclub-static-dev");
+    assert.ok(staticStore.has("/"), "install debe precachear '/'");
+    assert.ok(staticStore.has("/flags.svg"), "install debe precachear '/flags.svg'");
+
+    // 2. Navegación a '/' online actualiza la clave canónica '/'
+    const rootRes = await dispatchFetch({ url: "https://videoclub.digital/", method: "GET", mode: "navigate", destination: "document" });
+    assert.equal(await rootRes.text(), "<html>SPA_SHELL_ROOT</html>");
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(await staticStore.get("/").clone().text(), "<html>SPA_SHELL_ROOT</html>");
+
+    // 3. Navegación a ruta de 1 segmento (/christopher-nolan/ o /drama/) online devuelve red SIN duplicar ni sobrescribir '/'
+    const singleSegRes = await dispatchFetch({ url: "https://videoclub.digital/christopher-nolan/", method: "GET", mode: "navigate", destination: "document" });
+    assert.equal(await singleSegRes.text(), "<html>NET_/christopher-nolan/</html>");
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(staticStore.has("https://videoclub.digital/christopher-nolan/"), false, "No debe almacenar copias HTML por URL");
+    assert.equal(await staticStore.get("/").clone().text(), "<html>SPA_SHELL_ROOT</html>", "Una ruta de 1 segmento nunca debe sobrescribir el App Shell '/'");
+
+    // 4. Offline en Pretty URL SPA (/drama/ y /director/nolan/) hace fallback limpio al App Shell '/'
+    online = false;
+    const offlineSingle = await dispatchFetch({ url: "https://videoclub.digital/drama/", method: "GET", mode: "navigate", destination: "document" });
+    assert.equal(await offlineSingle.text(), "<html>SPA_SHELL_ROOT</html>");
+
+    const offlineNested = await dispatchFetch({ url: "https://videoclub.digital/director/nolan/", method: "GET", mode: "navigate", destination: "document" });
+    assert.equal(await offlineNested.text(), "<html>SPA_SHELL_ROOT</html>");
+  });
+
+  test("renderCountryFlag apunta al sprite externo /flags.svg#flag-<code> sin innerHTML", () => {
+    const utilsSrc = fs.readFileSync("src/js/utils.ts", "utf8");
+    assert.match(utilsSrc, /\/flags\.svg#flag-\$\{countryCode\.toLowerCase\(\)\}/);
+    assert.doesNotMatch(utilsSrc, /svg\.innerHTML\s*=\s*`<use href="#flag-/);
   });
 });
 

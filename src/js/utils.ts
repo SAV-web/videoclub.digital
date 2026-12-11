@@ -248,11 +248,13 @@ export function renderCountryFlag(
       }
     }
     
-    // Creamos SVG seguro contra inyección de código (XSS)
+    // Creamos SVG seguro contra inyección de código (XSS) apuntando al sprite externo cacheado (/flags.svg)
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("width", "16"); svg.setAttribute("height", "16");
     svg.setAttribute("aria-hidden", "true");
-    svg.innerHTML = `<use href="#flag-${countryCode.toLowerCase()}"></use>`;
+    const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+    use.setAttribute("href", `/flags.svg#flag-${countryCode.toLowerCase()}`);
+    svg.appendChild(use);
     flagSpan.appendChild(svg);
   } else {
     container.style.display = "none";
