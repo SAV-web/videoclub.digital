@@ -10,6 +10,8 @@
 import {
   parseList,
   isSeriesType,
+  isMiniseriesType,
+  IGNORED_ACTORS_SET,
   formatVotesUnified,
   toSlug,
   computePersonAgeInfo,
@@ -27,12 +29,11 @@ export function renderMovieMarkdown(movie, siteOrigin = 'https://videoclub.digit
   if (!movie) return '';
 
   const isSeries = isSeriesType(movie.type);
-  const typeUpper = (movie.type || '').toUpperCase().trim();
-  const isMini = typeUpper === 'SM' || typeUpper === 'SAM' || typeUpper === 'SDM' || String(movie.year_end).trim().toUpperCase() === 'M';
+  const isMini = isMiniseriesType(movie.type, movie.year_end);
   const mediaLabel = isMini ? 'Miniserie' : isSeries ? 'Serie de TV' : '';
   const rawGenres = parseList(movie.genres_list);
   const directors = parseList(movie.directors_list);
-  const actors = parseList(movie.actors_list);
+  const actors = parseList(movie.actors_list).filter((a) => !IGNORED_ACTORS_SET.has(a.toLowerCase()));
   const studios = parseList(movie.studios_list);
 
   const countryName = movie.countries?.name || '';
@@ -216,8 +217,7 @@ export function renderTaxonomyMarkdown(taxInfo, items = [], siteOrigin = 'https:
 
   items.forEach((movie, index) => {
     const isSeries = isSeriesType(movie.type);
-    const typeUpper = (movie.type || '').toUpperCase().trim();
-    const isMini = typeUpper === 'SM' || typeUpper === 'SAM' || typeUpper === 'SDM' || String(movie.year_end).trim().toUpperCase() === 'M';
+    const isMini = isMiniseriesType(movie.type, movie.year_end);
     const mediaLabel = isMini ? 'Miniserie' : isSeries ? 'Serie de TV' : '';
     const typeSuffix = mediaLabel ? ` · ${mediaLabel}` : '';
     const yearStr = movie.year ? ` (${movie.year}${typeSuffix})` : '';

@@ -3,6 +3,7 @@ import { after, before, beforeEach, describe, test } from "node:test";
 import { startViteSsrServer } from "./helpers/vite-ssr.mjs";
 let VIP_SLUGS;
 let SEO_CARD_CSS_FILENAME;
+let SEO_MODAL_CSS_FILENAME;
 
 const SUPABASE_STORAGE_URL = "https://wibygecgfczcvaqewleq.supabase.co/storage/v1/object/public";
 
@@ -34,6 +35,7 @@ describe("cloudflare/worker.js (Edge Optimizer & Proxy Smoke Tests)", () => {
     seoTypesModule = viteEnv.modules[1];
     VIP_SLUGS = viteEnv.modules[2].VIP_SLUGS;
     SEO_CARD_CSS_FILENAME = viteEnv.modules[3].SEO_CARD_CSS_FILENAME;
+    SEO_MODAL_CSS_FILENAME = viteEnv.modules[3].SEO_MODAL_CSS_FILENAME;
 
     const originalWorkerFetch = rawWorker.fetch.bind(rawWorker);
     worker = {
@@ -704,10 +706,10 @@ describe("cloudflare/worker.js (Edge Optimizer & Proxy Smoke Tests)", () => {
     assert.equal(response.status, 200);
     const html = await response.text();
 
-    // 1. Enlace al país de la bandera conduce a la SPA
+    // 1. Enlace al país de la bandera conduce a la SPA con Pretty URL limpia
     assert.ok(
-      html.includes('href="/?_p=/estados-unidos/" class="country-info"'),
-      "La bandera debe conducir al SPA con /?_p=/estados-unidos/"
+      html.includes('href="/estados-unidos/" class="country-info"'),
+      "La bandera debe conducir al SPA con Pretty URL /estados-unidos/"
     );
 
     // 1b. Los géneros en la trasera SEO de título enlazan canónicamente a /genero/:slug/
@@ -724,19 +726,24 @@ describe("cloudflare/worker.js (Edge Optimizer & Proxy Smoke Tests)", () => {
       "Debe contener el contenedor de géneros"
     );
 
-    // 2. Estrellas enlazan a la modal con filtro del primer director en el grid
+    // 2. Estrellas enlazan a la modal con filtro del primer director en Pretty URL limpia
     assert.ok(
-      html.includes('href="/?_p=/director/johan-renck/&amp;movie=200" class="star-rating-container') ||
-      html.includes('href="/?_p=/director/johan-renck/&movie=200" class="star-rating-container'),
+      html.includes('href="/director/johan-renck/?movie=200" class="star-rating-container'),
       "Las estrellas deben enlazar a la modal con el catálogo filtrado por el primer director"
     );
 
-    // 3. Watchlist enlaza a la modal con filtro del primer director en el grid
+    // 3. Watchlist enlaza a la modal con filtro del primer director en Pretty URL limpia
     assert.ok(
-      html.includes('href="/?_p=/director/johan-renck/&amp;movie=200" class="card-action-btn') ||
-      html.includes('href="/?_p=/director/johan-renck/&movie=200" class="card-action-btn'),
+      html.includes('href="/director/johan-renck/?movie=200" class="card-action-btn'),
       "El botón de watchlist debe enlazar a la modal con el catálogo filtrado por el primer director"
     );
+
+    // 4. WCAG y carga del bundle dividido seo-modal sin <style> inline duplicado
+    assert.ok(html.includes('aria-labelledby="quick-view-title"'), "El diálogo modal debe declarar aria-labelledby");
+    assert.ok(html.includes('id="quick-view-title"'), "El título H1 del modal debe tener id='quick-view-title'");
+    assert.ok(html.includes(SEO_MODAL_CSS_FILENAME), "La ficha de título debe enlazar seo-modal-<hash>.css");
+    assert.ok(!html.includes("?_p="), "La ficha SEO no debe emitir enlaces legacy con ?_p=");
+    assert.ok(!html.includes("<style>"), "La ficha SEO no debe inyectar bloque <style> inline duplicado");
   });
 
   test("Case-Insensitive SEO en personas VIP y taxonomías: /Christopher-Nolan y /genero/Sci-Fi redirigen con 301", async () => {
@@ -849,7 +856,10 @@ describe("cloudflare/worker.js (Edge Optimizer & Proxy Smoke Tests)", () => {
     assert.ok(html.includes("movie-card"), "Debe usar la clase oficial .movie-card");
     assert.ok(html.includes("grid-container"), "Debe usar el grid oficial .grid-container");
     assert.ok(html.includes("filter-pill"), "Debe incluir el filtro activo .filter-pill");
-    assert.ok(html.includes('href="/?_p=/sci-fi/"'), "El nombre de la sección debe enlazar a la SPA");
+    assert.ok(html.includes('href="/sci-fi/"'), "El nombre de la sección debe enlazar a la SPA con Pretty URL limpia");
+    assert.ok(!html.includes("?_p="), "El muro de taxonomía no debe emitir enlaces legacy con ?_p=");
+    assert.ok(!html.includes(SEO_MODAL_CSS_FILENAME), "El muro de taxonomía NO debe cargar seo-modal-<hash>.css");
+    assert.equal((html.match(/loading="eager"/g) || []).length, 1, "El muro de taxonomía debe cargar exactamente 1 imagen LCP eager");
     assert.ok(!html.includes("Total:"), "NO debe contener el contador Total:");
     assert.ok(!html.includes("btn-open-spa"), "NO debe contener el botón Explorar");
     assert.ok(html.includes("Aviso legal"), "El footer debe contener los avisos legales");
@@ -883,9 +893,9 @@ describe("cloudflare/worker.js (Edge Optimizer & Proxy Smoke Tests)", () => {
 
       if (r === "/seleccion/criterion/") {
         assert.ok(html.includes("filter-pill is-active is-static"), "Selecciones deben tener píldora no clickable");
-        assert.ok(!html.includes('href="/?_p=/criterion/"'), "Selecciones NO deben tener enlace a la SPA");
+        assert.ok(!html.includes('href="/criterion/"'), "Selecciones NO deben tener enlace a la SPA");
       } else if (r === "/pais/espana/") {
-        assert.ok(html.includes('href="/?_p=/espana/"'), "Países deben tener enlace a la SPA");
+        assert.ok(html.includes('href="/espana/"'), "Países deben tener enlace a la SPA con Pretty URL limpia");
       }
     }
   });
@@ -982,7 +992,10 @@ describe("cloudflare/worker.js (Edge Optimizer & Proxy Smoke Tests)", () => {
     assert.ok(html.includes("Cineasta británico maestro de puestas en escena conceptuales"), "Debe mostrar el titular biográfico");
     assert.ok(html.includes("Apasionado del medio audiovisual"), "Debe mostrar la biografía");
     assert.ok(html.includes("filter-pill is-active"), "Debe incluir la píldora de filtro con el nombre");
-    assert.ok(html.includes('href="/?_p=/director/christopher-nolan/"'), "La píldora debe enlazar al filtro en la SPA");
+    assert.ok(html.includes('href="/director/christopher-nolan/"'), "La píldora debe enlazar al filtro en la SPA con Pretty URL limpia");
+    assert.ok(!html.includes("?_p="), "La página VIP no debe emitir enlaces legacy con ?_p=");
+    assert.ok(!html.includes(SEO_MODAL_CSS_FILENAME), "La página VIP NO debe cargar seo-modal-<hash>.css");
+    assert.equal((html.match(/loading="eager"/g) || []).length, 1, "La página VIP debe cargar exactamente 1 imagen LCP eager");
     assert.ok(html.includes('<link rel="canonical" href="https://videoclub.digital/christopher-nolan/" />'));
   });
 
@@ -1000,7 +1013,7 @@ describe("cloudflare/worker.js (Edge Optimizer & Proxy Smoke Tests)", () => {
     assert.ok(html.includes("/vips/harrison-ford.webp"));
     assert.ok(html.includes("Chicago, EEUU"));
     assert.ok(html.includes("Héroe arquetípico del cine de aventuras"));
-    assert.ok(html.includes('href="/?_p=/actor/harrison-ford/"'), "La píldora debe enlazar al filtro en la SPA");
+    assert.ok(html.includes('href="/actor/harrison-ford/"'), "La píldora debe enlazar al filtro en la SPA con Pretty URL limpia");
     assert.ok(html.includes('<link rel="canonical" href="https://videoclub.digital/harrison-ford/" />'));
     assert.ok(!html.includes('class="person-role-toggle-btn"'), "Personas con un único rol no deben mostrar botón de alternancia D/A");
   });
@@ -1597,6 +1610,112 @@ describe("cloudflare/worker.js (Edge Optimizer & Proxy Smoke Tests)", () => {
     assert.equal(res2.status, 200);
     assert.equal(res2.headers.get("X-Edge-Cache"), "HIT");
     assert.equal(fetchCalls.length, afterMissCalls, "Parámetros equivalentes en distinto orden deben reutilizar caché");
+  });
+
+  test("Etapa 4: seo-modal-<hash>.css se sirve inmutable y con nosniff desde Edge Memory", async () => {
+    const req = new Request(`https://videoclub.digital/${SEO_MODAL_CSS_FILENAME}`);
+    const res = await worker.fetch(req, {}, defaultCtx);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("Content-Type"), "text/css; charset=utf-8");
+    assert.equal(res.headers.get("X-Content-Type-Options"), "nosniff");
+    assert.ok(res.headers.get("Cache-Control").includes("immutable"));
+    const css = await res.text();
+    assert.ok(css.includes(".quick-view-modal"), "seo-modal CSS debe incluir estilos de vista rápida");
+  });
+
+  test("Etapa 4: Endurecimiento /api/rpc/search_movies_offset (límite 413 y allowlist anti-poisoning) y /internal/purge (límite 200 slugs)", async () => {
+    // 1. Payload > 4096 bytes devuelve 413
+    const hugeRes = await worker.fetch(
+      new Request("https://videoclub.digital/api/rpc/search_movies_offset", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ search_term: "a".repeat(5000) }),
+      }),
+      {},
+      defaultCtx
+    );
+    assert.equal(hugeRes.status, 413);
+
+    // 2. Parámetros basura fuera de allowlist no fragmentan la clave de caché
+    const reqClean = new Request("https://videoclub.digital/api/rpc/search_movies_offset", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ genre_name: "Drama", page_limit: 42, page_offset: 0 }),
+    });
+    const resClean = await worker.fetch(reqClean, {}, defaultCtx);
+    assert.equal(resClean.status, 200);
+    assert.equal(resClean.headers.get("X-Edge-Cache"), "MISS");
+    const fetchesAfterClean = fetchCalls.length;
+
+    const reqNoisy = new Request("https://videoclub.digital/api/rpc/search_movies_offset", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ genre_name: "Drama", page_limit: 42, page_offset: 0, evil_buster: "rand-12345" }),
+    });
+    const resNoisy = await worker.fetch(reqNoisy, {}, defaultCtx);
+    assert.equal(resNoisy.status, 200);
+    assert.equal(resNoisy.headers.get("X-Edge-Cache"), "HIT", "Parámetros basura deben descartarse para evitar cache-busting");
+    assert.equal(fetchCalls.length, fetchesAfterClean);
+
+    // 3. /internal/purge rechaza lotes > 200 slugs con 400 Bad Request
+    const tooManySlugs = Array.from({ length: 201 }, (_, i) => `slug-${i}`);
+    const purgeOverRes = await worker.fetch(
+      new Request("https://videoclub.digital/internal/purge", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": "Bearer test-secret",
+        },
+        body: JSON.stringify({ slugs: tooManySlugs }),
+      }),
+      { PURGE_SECRET: "test-secret" },
+      defaultCtx
+    );
+    assert.equal(purgeOverRes.status, 400);
+  });
+
+  test("Etapa 4: VIP dual-role carga 1 sola imagen LCP eager, pide get_count:false y filtra IGNORED_ACTORS en SSR", async () => {
+    VIP_SLUGS.add("clint-eastwood");
+    const callsBefore = fetchCalls.length;
+    const res = await worker.fetch(new Request("https://videoclub.digital/clint-eastwood/"), {}, defaultCtx);
+    assert.equal(res.status, 200);
+    const html = await res.text();
+    assert.equal((html.match(/loading="eager"/g) || []).length, 1, "Incluso un VIP con doble filmografía debe emitir solo 1 imagen eager");
+    assert.ok(!html.includes("?_p="), "La página VIP dual-role no debe incluir enlaces ?_p=");
+    assert.ok(html.includes('content="#eceff2"'), "theme-color claro debe coincidir con #eceff2 de la SPA");
+
+    const rpcCalls = fetchCalls
+      .slice(callsBefore)
+      .filter((c) => String(c.url).includes("/rpc/search_movies_offset"));
+    assert.ok(rpcCalls.length >= 2, "VIP dual-role debe consultar ambas filmografías");
+    for (const c of rpcCalls) {
+      const payload = JSON.parse(c.init.body);
+      assert.equal(payload.get_count, false, "fetchPersonFilmography debe invocar get_count: false");
+    }
+
+    // Verificar IGNORED_ACTORS_SET en render-movie y render-markdown
+    const { renderMovieHtml } = await viteEnv.server.ssrLoadModule("/cloudflare/seo/render-movie.js");
+    const { renderMovieMarkdown } = await viteEnv.server.ssrLoadModule("/cloudflare/seo/render-markdown.js");
+    const animMovie = {
+      id: 999,
+      title: "Toy Story",
+      slug: "toy-story-1995",
+      year: 1995,
+      type: "SM",
+      directors_list: "John Lasseter",
+      actors_list: "Animación, (A), Tom Hanks, Documental",
+      genres_list: "Animación",
+      countries: { code: "US", name: "EEUU" },
+    };
+    const movieHtml = renderMovieHtml(animMovie);
+    assert.ok(movieHtml.includes("Tom Hanks"));
+    assert.ok(!movieHtml.includes('href="/actor/animacion/"'), "No debe renderizar 'Animación' como actor");
+    assert.ok(!movieHtml.includes('href="/actor/a/"'), "No debe renderizar '(A)' como actor");
+
+    const movieMd = renderMovieMarkdown(animMovie);
+    assert.ok(movieMd.includes("Miniserie"), "Debe detectar miniserie mediante isMiniseriesType SSOT");
+    assert.ok(movieMd.includes("Tom Hanks"));
+    assert.ok(!movieMd.includes("(A)"), "Markdown no debe incluir tokens ignorados en reparto");
   });
 
   test("seo-types.js: todos los exports están definidos (sin imports rotos en Vite SSR)", () => {

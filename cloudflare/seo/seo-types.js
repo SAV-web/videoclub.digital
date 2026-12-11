@@ -14,6 +14,7 @@ import {
   POSTER_BASE_URL,
   STUDIO_DATA,
   SHARED_CONFIG,
+  IGNORED_ACTORS_SET,
 } from "../../src/shared/constants.js";
 
 import {
@@ -26,6 +27,7 @@ import {
 import {
   parseList,
   isSeriesType,
+  isMiniseriesType,
   formatRuntime,
   formatModalDuration,
   formatYear,
@@ -43,6 +45,7 @@ export {
   POSTER_BASE_URL,
   STUDIO_DATA,
   SHARED_CONFIG,
+  IGNORED_ACTORS_SET,
   MIN_STAR_THRESHOLD,
   toSlug,
   GENRE_SLUG_MAP,
@@ -50,6 +53,7 @@ export {
   genreToSlug,
   parseList,
   isSeriesType,
+  isMiniseriesType,
   formatRuntime,
   formatModalDuration,
   formatYear,
@@ -169,7 +173,6 @@ export const SPECULATION_RULES = {
           {
             or: [
               { href_matches: "/*\\?movie=*" },
-              { href_matches: "/*\\?_p=*" },
               { href_matches: "/*\\?year=*" },
               { href_matches: "/director/*" },
               { href_matches: "/actor/*" },

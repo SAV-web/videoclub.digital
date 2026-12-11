@@ -8,7 +8,7 @@
  */
 
 import { escapeHtml, SPECULATION_RULES } from './seo-types.js';
-import { SEO_CARD_CSS_FILENAME } from './seo-card-css.js';
+import { SEO_CARD_CSS_FILENAME, SEO_MODAL_CSS_FILENAME } from './seo-card-css.js';
 
 const EDGE_CSP =
   "default-src 'self'; script-src 'self' 'unsafe-inline'; connect-src 'self' https://wibygecgfczcvaqewleq.supabase.co https://*.supabase.co wss://*.supabase.co; img-src 'self' data: blob: https://wibygecgfczcvaqewleq.supabase.co https://*.supabase.co https://videoclub.digital; style-src 'self' 'unsafe-inline'; font-src 'self' data: https://*.supabase.co; object-src 'none'; base-uri 'self';";
@@ -28,7 +28,7 @@ const ANTI_FLICKER_THEME_SCRIPT = `<script>
           document.documentElement.classList.remove("dark-mode");
         }
         var metas = document.querySelectorAll('meta[name="theme-color"]');
-        metas.forEach(function(m) { m.setAttribute("content", isDark ? "#0d0d0d" : "#f5f5f5"); });
+        metas.forEach(function(m) { m.setAttribute("content", isDark ? "#0d0d0d" : "#eceff2"); });
       } catch (e) {}
     })();
   </script>`;
@@ -61,6 +61,7 @@ export function renderSeoHead({
   ogType = 'website',
   ogImageUrl = '',
   includeRobots = false,
+  includeModalCss = false,
   baseUrl = '/',
   schemas = [],
   speculationRules = SPECULATION_RULES,
@@ -70,7 +71,7 @@ export function renderSeoHead({
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta http-equiv="Content-Security-Policy" content="${EDGE_CSP}" />
-  <meta name="theme-color" content="#f5f5f5" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#eceff2" media="(prefers-color-scheme: light)" />
   <meta name="theme-color" content="#0d0d0d" media="(prefers-color-scheme: dark)" />
   <!-- Anti-flicker para sincronización exacta de modo claro/oscuro entre SPA y SEO -->
   ${ANTI_FLICKER_THEME_SCRIPT}
@@ -102,7 +103,7 @@ export function renderSeoHead({
   <script type="speculationrules">${safeJsonLd(speculationRules)}</script>
 
   <!-- CSS Unificado (Servido en Edge Memory con hash de contenido e inmutabilidad real) -->
-  <link rel="stylesheet" href="${baseUrl}${SEO_CARD_CSS_FILENAME}" />
+  <link rel="stylesheet" href="${baseUrl}${SEO_CARD_CSS_FILENAME}" />${includeModalCss ? `\n  <link rel="stylesheet" href="${baseUrl}${SEO_MODAL_CSS_FILENAME}" />` : ''}
   <link rel="icon" type="image/svg+xml" href="${baseUrl}assets/brand/videoclub-mark.svg" />
   ${extraHeadHtml}
 </head>`;
@@ -167,20 +168,6 @@ ${headHtml}
   <script>
     (function () {
       var activeCard = null;
-
-      // Preservar orden del catálogo seleccionado en la SPA (localStorage preferred_sort)
-      try {
-        var prefSort = localStorage.getItem("preferred_sort");
-        if (prefSort) {
-          document.querySelectorAll("a[href*='_p=']").forEach(function (a) {
-            if (!a.href.includes("_q=")) {
-              a.href += (a.href.includes("?") ? "&" : "?") + "_q=sort%3D" + encodeURIComponent(prefSort);
-            } else if (!a.href.includes("sort%3D") && !a.href.includes("sort=")) {
-              a.href += "%26sort%3D" + encodeURIComponent(prefSort);
-            }
-          });
-        }
-      } catch (e) {}
 
       ${extraInitScript}
 

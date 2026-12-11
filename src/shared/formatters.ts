@@ -99,6 +99,22 @@ export function isSeriesType(type: string | null | undefined): boolean {
 }
 
 /**
+ * Determina si el registro corresponde a una Miniserie (SSOT entre SPA y Edge SSR/Markdown).
+ */
+export function isMiniseriesType(
+  type: string | null | undefined,
+  yearEnd?: string | number | null
+): boolean {
+  const typeUpper = String(type || "").toUpperCase().trim();
+  return (
+    typeUpper === "SM" ||
+    typeUpper === "SAM" ||
+    typeUpper === "SDM" ||
+    String(yearEnd ?? "").trim().toUpperCase() === "M"
+  );
+}
+
+/**
  * Formatea la duración en minutos a un texto legible ("1 h 45 m", "45′", etc.).
  */
 export function formatRuntime(minutes: string | number | null | undefined, isSeries: boolean = false): string {

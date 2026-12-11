@@ -21,6 +21,7 @@ import {
   toSlug,
   genreToSlug,
   STUDIO_DATA,
+  IGNORED_ACTORS_SET,
   getPosterUrl,
   buildItemListSchema,
   SPECULATION_RULES
@@ -55,7 +56,7 @@ export function renderSpaMovieCard(movie, index, siteOrigin, baseUrl = '/') {
 
   const rawGenres = parseList(movie.genres || movie.genres_list);
   const directors = parseList(movie.directors || movie.directors_list);
-  const actors = parseList(movie.actors || movie.actors_list);
+  const actors = parseList(movie.actors || movie.actors_list).filter((a) => !IGNORED_ACTORS_SET.has(a.toLowerCase()));
   const studios = parseList(movie.studios_list);
 
   const countryCode = movie.country_code || movie.countries?.code || null;
@@ -72,9 +73,9 @@ export function renderSpaMovieCard(movie, index, siteOrigin, baseUrl = '/') {
   const safeFa = sanitizeExternalUrl(movie.fa_id);
   const safeImdb = sanitizeExternalUrl(movie.imdb_id);
 
-  // Directores frontal (enlace directo a la SPA con filtro activo)
+  // Directores frontal (Pretty URL limpia hacia la SPA)
   const directorsHtml = directors.map((name, i) => `
-    <a href="${baseUrl}?_p=/director/${toSlug(name)}/">${escapeHtml(preserveHyphenatedWords(name))}</a>${i < directors.length - 1 ? ', ' : ''}
+    <a href="${baseUrl}director/${toSlug(name)}/">${escapeHtml(preserveHyphenatedWords(name))}</a>${i < directors.length - 1 ? ', ' : ''}
   `).join('');
 
   // Iconos estudios (no clickables, idénticos a la SPA)
@@ -106,7 +107,7 @@ export function renderSpaMovieCard(movie, index, siteOrigin, baseUrl = '/') {
               alt="Póster de ${escapeHtml(title)}"
               width="428"
               height="535"
-              loading="${index < 6 ? 'eager' : 'lazy'}"
+              loading="${index === 0 ? 'eager' : 'lazy'}"
               ${index === 0 ? 'fetchpriority="high"' : ''}
               class="${movie.thumbhash_st ? 'lazy-lqip' : 'loaded'}"
               ${movie.thumbhash_st ? `style="background-image: url('${escapeHtml(movie.thumbhash_st)}'); background-size: cover; background-position: center;" onload="this.classList.add('loaded')"` : ''}
@@ -138,10 +139,10 @@ export function renderSpaMovieCard(movie, index, siteOrigin, baseUrl = '/') {
               <div class="year-country-line">
                 <div class="year-flag-group">
                   <span data-template="year">
-                    ${movie.year ? `<a href="${baseUrl}?_p=/&_q=year%3D${movie.year}" class="year-link" data-year-value="${movie.year}">${movie.year}</a>${escapeHtml(formatYear(movie.year, movie.year_end, isSeries, '', movie.type).substring(String(movie.year).length))}` : ''}
+                    ${movie.year ? `<a href="${baseUrl}?year=${movie.year}" class="year-link" data-year-value="${movie.year}">${movie.year}</a>${escapeHtml(formatYear(movie.year, movie.year_end, isSeries, '', movie.type).substring(String(movie.year).length))}` : ''}
                   </span>
                   ${countryCode ? `
-                    <a class="country-info" href="${countrySlug ? `${baseUrl}?_p=/${countrySlug}/` : '#'}" title="${escapeHtml(countryName)}" aria-label="Ver títulos de ${escapeHtml(countryName)}">
+                    <a class="country-info" href="${countrySlug ? `${baseUrl}${countrySlug}/` : '#'}" title="${escapeHtml(countryName)}" aria-label="Ver títulos de ${escapeHtml(countryName)}">
                       <span class="country-flag-icon">
                         <svg width="14" height="14" aria-hidden="true">
                           <use href="${baseUrl}flags.svg#flag-${escapeHtml(countryCode.toLowerCase())}"></use>
@@ -239,14 +240,14 @@ export function renderSpaMovieCard(movie, index, siteOrigin, baseUrl = '/') {
               <div class="actors-list-text genres-list-text">
                 ${rawGenres.map(g => {
                   const s = genreToSlug(g) || toSlug(g);
-                  return `<a class="actor-list-item genre-list-item" href="${baseUrl}?_p=/${s}/">${escapeHtml(preserveHyphenatedWords(g))}</a>`;
+                  return `<a class="actor-list-item genre-list-item" href="${baseUrl}${s}/">${escapeHtml(preserveHyphenatedWords(g))}</a>`;
                 }).join('')}
               </div>
             ` : ''}
             ${actors.length > 0 ? `
               <h4>Reparto</h4>
               <div class="actors-list-text">
-                ${actors.map(a => `<a class="actor-list-item" href="${baseUrl}?_p=/actor/${toSlug(a)}/">${escapeHtml(preserveHyphenatedWords(a))}</a>`).join('')}
+                ${actors.map(a => `<a class="actor-list-item" href="${baseUrl}actor/${toSlug(a)}/">${escapeHtml(preserveHyphenatedWords(a))}</a>`).join('')}
               </div>
             ` : ''}
           </div>
@@ -273,7 +274,7 @@ export function renderTaxonomyHtml(taxInfo, items, options = {}) {
   const canonicalUrl = taxInfo.canonicalPath 
     ? `${siteOrigin}${taxInfo.canonicalPath}`
     : `${siteOrigin}/${taxInfo.canonicalSlug}/`;
-  const spaRedirectUrl = `${baseUrl}?_p=/${taxInfo.canonicalSlug}/`;
+  const spaRedirectUrl = `${baseUrl}${taxInfo.canonicalSlug}/`;
 
   const topMovie = items && items.length > 0 ? items[0] : null;
   const ogImageUrl = topMovie && topMovie.slug 

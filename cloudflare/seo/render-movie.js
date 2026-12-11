@@ -21,6 +21,7 @@ import {
   toSlug,
   genreToSlug,
   STUDIO_DATA,
+  IGNORED_ACTORS_SET,
   SPECULATION_RULES,
   sanitizeExternalUrl
 } from './seo-types.js';
@@ -37,7 +38,7 @@ export function renderMovieHtml(movie, options = {}) {
 
   const rawGenres = parseList(movie.genres_list);
   const directors = parseList(movie.directors_list);
-  const actors = parseList(movie.actors_list);
+  const actors = parseList(movie.actors_list).filter((a) => !IGNORED_ACTORS_SET.has(a.toLowerCase()));
   const studios = parseList(movie.studios_list);
 
   const canonicalUrl = `${siteOrigin}/titulo/${movie.slug}/`;
@@ -54,7 +55,7 @@ export function renderMovieHtml(movie, options = {}) {
   const firstDirector = directors.length > 0 ? directors[0] : null;
   const firstDirectorSlug = firstDirector ? toSlug(firstDirector) : null;
   const spaTargetUrl = firstDirectorSlug
-    ? `${baseUrl}?_p=/director/${firstDirectorSlug}/&movie=${movie.id}`
+    ? `${baseUrl}director/${firstDirectorSlug}/?movie=${movie.id}`
     : `${baseUrl}?movie=${movie.id}`;
 
   const { episodesText, durationText } = formatModalDuration(movie.minutes, movie.episodes, isSeries);
@@ -141,65 +142,21 @@ export function renderMovieHtml(movie, options = {}) {
   // 3. Speculation Rules API (Prerender SPA y rutas de navegación frecuente)
   const speculationRules = SPECULATION_RULES;
 
-  const backdropStyleHtml = `<!-- Bloqueo estricto de scroll y fondo estático instantáneo sin FOUC -->
-  <style>
-    html, body {
-      margin: 0 !important;
-      padding: 0 !important;
-      width: 100% !important;
-      height: 100% !important;
-      overflow: hidden !important;
-    }
-    .seo-backdrop {
-      position: fixed !important;
-      top: 0 !important;
-      left: 0 !important;
-      right: 0 !important;
-      bottom: 0 !important;
-      width: 100% !important;
-      height: 100% !important;
-      z-index: 0 !important;
-      pointer-events: none !important;
-      background-size: cover !important;
-      background-position: center top !important;
-      background-repeat: no-repeat !important;
-      background-attachment: fixed !important;
-      background-image: url('${baseUrl}assets/seo/backdrop-light.webp');
-    }
-    @media (prefers-color-scheme: dark) {
-      .seo-backdrop {
-        background-image: url('${baseUrl}assets/seo/backdrop-dark.webp');
-      }
-    }
-    html.dark-mode .seo-backdrop {
-      background-image: url('${baseUrl}assets/seo/backdrop-dark.webp') !important;
-    }
-    html.light-mode .seo-backdrop {
-      background-image: url('${baseUrl}assets/seo/backdrop-light.webp') !important;
-    }
-    @media (max-width: 768px), (orientation: landscape) and (max-height: 600px) {
-      .seo-backdrop {
-        display: none !important;
-        background-image: none !important;
-      }
-    }
-  </style>`;
-
   const headHtml = renderSeoHead({
     title: pageTitle,
     description,
     canonicalUrl,
     ogType: 'video.movie',
     ogImageUrl: absolutePosterUrl,
+    includeModalCss: true,
     baseUrl,
     schemas: [jsonLd, breadcrumbLd],
     speculationRules,
-    extraHeadHtml: backdropStyleHtml,
   });
 
   // 4. Render HTML Markup
   return `<!DOCTYPE html>
-<html lang="es">
+<html lang="es" class="movie-seo-page">
 ${headHtml}
 <body class="movie-seo-body">
   <!-- Fondo Decorativo Estático del Videoclub (Dual Adaptativo: Light / Dark) -->
@@ -209,7 +166,7 @@ ${headHtml}
   <a href="${baseUrl}" class="quick-view-overlay is-visible movie-seo-overlay" style="backdrop-filter: none; -webkit-backdrop-filter: none; text-decoration: none;" aria-label="Volver al videoclub"></a>
 
   <!-- Contenedor Ventana Modal (Quick View con z-index superior al header para evitar solapamientos con zoom) -->
-  <div id="quick-view-modal" class="quick-view-modal is-visible" role="dialog" aria-modal="true" style="z-index: calc(var(--z-index-overlay, 1999) + 10);">
+  <div id="quick-view-modal" class="quick-view-modal is-visible" role="dialog" aria-modal="true" aria-labelledby="quick-view-title" style="z-index: calc(var(--z-index-overlay, 1999) + 10);">
     <div id="quick-view-content" class="quick-view-content">
       
       <!-- Ficha de Película con contrato de clases de la SPA -->
@@ -255,7 +212,7 @@ ${headHtml}
             <!-- Resumen: Título, Estudios y Año -->
             <div class="movie-info movie-summary">
               <div class="title-director-block">
-                <h1 data-template="title" class="movie-main-title ${titleLengthClass}">
+                <h1 id="quick-view-title" data-template="title" class="movie-main-title ${titleLengthClass}">
                   <a href="${escapeHtml(spaTargetUrl)}" class="movie-title-link" style="color:inherit; text-decoration:none;">${escapeHtml(movie.title)}</a>
                 </h1>
               </div>
@@ -285,7 +242,7 @@ ${headHtml}
                       </span>
                     ` : ''}
                     ${countryCode ? `
-                      <a href="${countrySlug ? `${baseUrl}?_p=/${countrySlug}/` : '#'}" class="country-info" data-template="country-container" style="display:flex; text-decoration:none;" title="${escapeHtml(countryName)}" aria-label="Ver títulos de ${escapeHtml(countryName)} en el videoclub">
+                      <a href="${countrySlug ? `${baseUrl}${countrySlug}/` : '#'}" class="country-info" data-template="country-container" style="display:flex; text-decoration:none;" title="${escapeHtml(countryName)}" aria-label="Ver títulos de ${escapeHtml(countryName)} en el videoclub">
                         <span class="country-flag-icon" title="${escapeHtml(countryName)}">
                           <svg width="28" height="28"><use href="${baseUrl}flags.svg#flag-${escapeHtml(countryCode.toLowerCase())}"></use></svg>
                         </span>

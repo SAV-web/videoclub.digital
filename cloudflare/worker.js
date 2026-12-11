@@ -17,7 +17,12 @@
 import { renderMovieHtml } from "./seo/render-movie.js";
 import { renderMovieMarkdown, renderPersonMarkdown, renderTaxonomyMarkdown } from "./seo/render-markdown.js";
 import { MOVIE_PROJECTION, SHARED_CONFIG } from "./seo/seo-types.js";
-import { SEO_CARD_CSS, SEO_CARD_CSS_FILENAME } from "./seo/seo-card-css.js";
+import {
+  SEO_CARD_CSS,
+  SEO_CARD_CSS_FILENAME,
+  SEO_MODAL_CSS,
+  SEO_MODAL_CSS_FILENAME,
+} from "./seo/seo-card-css.js";
 import { resolveTaxonomy } from "./seo/taxonomy-types.js";
 import { renderTaxonomyHtml } from "./seo/render-taxonomy.js";
 import { renderPersonHtml } from "./seo/render-person.js";
@@ -52,21 +57,70 @@ const MADRID_DATE_FORMATTER = new Intl.DateTimeFormat("en-CA", {
   day: "2-digit"
 });
 
+const CATALOG_RPC_PARAM_ALLOWLIST = new Set([
+  "search_term",
+  "genre_name",
+  "p_year_start",
+  "p_year_end",
+  "country_name",
+  "p_country_codes",
+  "director_name",
+  "actor_name",
+  "actor_name_2",
+  "media_type",
+  "p_selection_code",
+  "p_studio_code",
+  "excluded_genres",
+  "excluded_countries",
+  "sort_field",
+  "sort_direction",
+  "page_limit",
+  "page_offset",
+  "get_count",
+]);
+
+const MAX_CATALOG_RPC_BODY_BYTES = 4096;
+const MAX_PURGE_SLUGS_PER_REQUEST = 200;
+
 /**
- * Serializa canónicamente los parámetros de RPC ordenando sus claves alfabéticamente
- * para garantizar que peticiones semánticamente idénticas compartan la misma clave de Edge Cache.
+ * Comparación en tiempo constante (SHA-256 + XOR de 32 bytes) compatible con Workers y Node.js
+ * para validar secretos sin filtrar longitud ni prefijos por canal temporal.
  */
-function canonicalizeRpcParams(obj) {
-  if (!obj || typeof obj !== "object") return "";
-  const sortedKeys = Object.keys(obj).sort();
-  const normalized = {};
-  for (const key of sortedKeys) {
+async function timingSafeEqualSecret(provided, expected) {
+  if (typeof provided !== "string" || typeof expected !== "string" || !expected) return false;
+  const enc = new TextEncoder();
+  const [aBuf, bBuf] = await Promise.all([
+    crypto.subtle.digest("SHA-256", enc.encode(provided)),
+    crypto.subtle.digest("SHA-256", enc.encode(expected)),
+  ]);
+  const a = new Uint8Array(aBuf);
+  const b = new Uint8Array(bBuf);
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a[i] ^ b[i];
+  }
+  return diff === 0;
+}
+
+/**
+ * Filtra y serializa canónicamente los parámetros de RPC admitidos ordenando sus claves
+ * alfabéticamente para evitar envenenamiento de clave de caché con parámetros basura.
+ */
+function sanitizeCatalogRpcParams(obj) {
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return {};
+  const sanitized = {};
+  for (const key of Object.keys(obj).sort()) {
+    if (!CATALOG_RPC_PARAM_ALLOWLIST.has(key)) continue;
     const val = obj[key];
     if (val !== null && val !== undefined) {
-      normalized[key] = val;
+      sanitized[key] = val;
     }
   }
-  return JSON.stringify(normalized);
+  return sanitized;
+}
+
+function canonicalizeRpcParams(obj) {
+  return JSON.stringify(sanitizeCatalogRpcParams(obj));
 }
 
 /**
@@ -188,7 +242,9 @@ async function handleInternalPurge(request, url, purgeSecret) {
       headers: { "Content-Type": "application/json" }
     });
   }
-  if (request.headers.get("Authorization") !== `Bearer ${purgeSecret}`) {
+  const providedAuth = request.headers.get("Authorization") || "";
+  const isAuthorized = await timingSafeEqualSecret(providedAuth, `Bearer ${purgeSecret}`);
+  if (!isAuthorized) {
     return new Response(JSON.stringify({ error: "Unauthorized" }), {
       status: 401,
       headers: { "Content-Type": "application/json" }
@@ -196,7 +252,14 @@ async function handleInternalPurge(request, url, purgeSecret) {
   }
 
   const body = await request.json().catch(() => ({}));
-  const slugs = Array.isArray(body.slugs) ? body.slugs : [];
+  const rawSlugs = Array.isArray(body.slugs) ? body.slugs : [];
+  if (rawSlugs.length > MAX_PURGE_SLUGS_PER_REQUEST) {
+    return new Response(
+      JSON.stringify({ error: `Too many slugs (max ${MAX_PURGE_SLUGS_PER_REQUEST} per request)` }),
+      { status: 400, headers: { "Content-Type": "application/json" } }
+    );
+  }
+  const slugs = rawSlugs.filter((s) => typeof s === "string" && s.trim().length > 0).map((s) => s.trim());
   const cache = caches.default;
   let purgedCount = 0;
 
@@ -275,10 +338,19 @@ async function handleRpcCatalogProxy(request, url, { supabaseUrl, supabaseAnonKe
 
   // Catálogo público anónimo: Edge Cache perimetral (TTL 6h + SWR 24h)
   const bodyText = await request.text();
-  let rpcParams = {};
+  if (bodyText.length > MAX_CATALOG_RPC_BODY_BYTES) {
+    return new Response(JSON.stringify({ error: "Payload too large" }), {
+      status: 413,
+      headers: { "Content-Type": "application/json", "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*" }
+    });
+  }
+
+  let parsedParams = {};
   try {
-    rpcParams = bodyText ? JSON.parse(bodyText) : {};
+    parsedParams = bodyText ? JSON.parse(bodyText) : {};
   } catch (_) {}
+
+  const rpcParams = sanitizeCatalogRpcParams(parsedParams);
 
   const cache = caches.default;
   const cacheKeyUrl = new URL("/_edge_cache/rpc/search_movies_offset", url.origin);
@@ -661,7 +733,7 @@ async function fetchPersonFilmography(supabaseUrl, supabaseAnonKey, personName, 
     sort_field: "fa_votes",
     sort_direction: "desc",
     page_limit: SHARED_CONFIG.ITEMS_PER_PAGE,
-    get_count: true
+    get_count: false
   };
   try {
     const res = await fetch(`${supabaseUrl}/rest/v1/rpc/search_movies_offset`, {
@@ -818,6 +890,20 @@ export default {
     if (url.pathname.startsWith("/seo-card") && url.pathname.endsWith(".css")) {
       const isCurrentHashedCss = url.pathname === `/${SEO_CARD_CSS_FILENAME}`;
       return new Response(SEO_CARD_CSS, {
+        status: 200,
+        headers: {
+          "Content-Type": "text/css; charset=utf-8",
+          "Cache-Control": isCurrentHashedCss
+            ? "public, max-age=31536000, immutable"
+            : "public, max-age=3600, must-revalidate",
+          "X-Content-Type-Options": "nosniff",
+          "Access-Control-Allow-Origin": "*"
+        }
+      });
+    }
+    if (url.pathname.startsWith("/seo-modal") && url.pathname.endsWith(".css")) {
+      const isCurrentHashedCss = url.pathname === `/${SEO_MODAL_CSS_FILENAME}`;
+      return new Response(SEO_MODAL_CSS, {
         status: 200,
         headers: {
           "Content-Type": "text/css; charset=utf-8",

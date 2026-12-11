@@ -163,7 +163,7 @@ export function renderPersonHtml(person, options = {}) {
   const canonicalUrl = `${siteOrigin}/${slug}/`;
 
   const isDirector = activeRole === 'director';
-  const spaRedirectUrl = `${baseUrl}?_p=/${activeRole}/${slug}/`;
+  const spaRedirectUrl = `${baseUrl}${activeRole}/${slug}/`;
 
   const roleTitle = hasBothRoles ? 'Director y actor de cine' : (isDirector ? 'Director de cine' : 'Actor cinematográfico');
 
@@ -323,7 +323,7 @@ export function renderPersonHtml(person, options = {}) {
           }
 
           if (filterPill) {
-            filterPill.href = bUrl + "?_p=/" + currentRole + "/" + pSlug + "/";
+            filterPill.href = bUrl + currentRole + "/" + pSlug + "/";
           }
 
           if (activeCard) {
