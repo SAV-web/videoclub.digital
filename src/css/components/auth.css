@@ -399,8 +399,7 @@
     transform: scale(0.98);
   }
 
-  &:disabled,
-  &.is-busy {
+  &:disabled {
     opacity: 0.7;
     cursor: wait;
     pointer-events: none;

@@ -1,6 +1,6 @@
 # VIDEOCLUB.DIGITAL
 
-> VIDEOCLUB.DIGITAL es una plataforma digital de exploración y descubrimiento cinematográfico en español que cataloga más de 3.000 títulos clásicos y contemporáneos, con puntuaciones consolidadas (FilmAffinity e IMDb), fichas técnicas enriquecidas y enlaces directos a plataformas de streaming.
+> VIDEOCLUB.DIGITAL es una plataforma digital de exploración y descubrimiento cinematográfico en español que cataloga más de 15.500 títulos clásicos y contemporáneos, con puntuaciones consolidadas (FilmAffinity e IMDb), fichas técnicas enriquecidas y enlaces directos a plataformas de streaming.
 
 ## Catálogo y Enlaces Principales
 
@@ -45,5 +45,5 @@ Los filtros no posicionales utilizan exclusivamente parámetros URL:
 
 - **FilmAffinity**: Puntuación sobre 10 y recuento de votos.
 - **IMDb**: Puntuación sobre 10 y recuento de votos.
-- **Nota Media Ponderada**: Cálculo ponderado logarítmico para equilibrar diferencias de volumen muestral.
+- **Nota Media Calibrada (`avg_rating`)**: Media aritmética calibrada entre FilmAffinity (+0,5) e IMDb (-0,3): `((fa_rating + 0.5) + (imdb_rating - 0.3)) / 2.0`, compensando la diferencia de escala entre ambas comunidades.
 - **Escala Visual de 3 Estrellas**: Normalización visual continua de 1 a 3 estrellas para evaluación cualitativa rápida.

@@ -12,6 +12,19 @@ import { getOrderedActivePeople } from "./contracts.js";
 import { getActiveFilters, getTotalMovies, hasActiveMeaningfulFilters, appEvents, getWatchlistCount, getCurrentPage } from "./state.js";
 import type { ActiveFilters, MappedMovie } from "./types.js";
 
+// Re-exportar módulos cohesivos extraídos (Toasts y Accesibilidad/Historial de Modales)
+export { clearToast, showToast, notifyRemovedPersonIncompatibleFilters } from "./toast.js";
+export type { ToastAction } from "./toast.js";
+export {
+  openAccessibleModal,
+  closeAccessibleModal,
+  isMobileHistoryContext,
+  pushModalHistoryState,
+  consumePendingModalHistoryBack,
+  popModalHistoryState,
+  bindBottomSheetSwipeToDismiss,
+} from "./modalA11yAndHistory.js";
+
 // --- Referencias DOM (Lazy Getter con Caché) ---
 const domCache: Record<string, HTMLElement> = {};
 
@@ -104,11 +117,6 @@ export const dom = new Proxy({} as DomElements, {
   }
 });
 
-// Estado para debounce de notificaciones
-let lastToastMessage = "";
-let lastToastTime = 0;
-let toastFallbackTimer: ReturnType<typeof setTimeout> | null = null;
-
 // Helper para obtener el tamaño de página actual según el modo
 function getCurrentPageSize(): number {
   const isWallMode = document.body.classList.contains(CSS_CLASSES.ROTATION_DISABLED);
@@ -116,109 +124,7 @@ function getCurrentPageSize(): number {
 }
 
 // =================================================================
-//          1. SISTEMA DE NOTIFICACIONES (TOAST)
-// =================================================================
-
-export function clearToast(): void {
-  if (toastFallbackTimer) {
-    clearTimeout(toastFallbackTimer);
-    toastFallbackTimer = null;
-  }
-  const { toastContainer } = dom;
-  if (toastContainer) {
-    toastContainer.replaceChildren();
-  }
-  lastToastMessage = "";
-  lastToastTime = 0;
-}
-
-interface ToastAction {
-  label: string;
-  onClick: () => void;
-}
-
-export function showToast(
-  message: string,
-  type: "error" | "info" | "success" = "error",
-  action?: ToastAction
-): void {
-  const { toastContainer } = dom;
-  if (!toastContainer) return;
-
-  // Evitar repetición del mismo mensaje en corto tiempo
-  const now = Date.now();
-  const isSameMessage = message === lastToastMessage;
-  const isRecent = (now - lastToastTime) < 2000; // 2 segundos
-
-  if (isSameMessage && isRecent && !action) return;
-
-  lastToastMessage = message;
-  lastToastTime = now;
-
-  // Limpiar el temporizador fantasma del toast anterior si existía
-  if (toastFallbackTimer) clearTimeout(toastFallbackTimer);
-
-  // Limpiar contenedor para mostrar solo uno a la vez
-  toastContainer.replaceChildren();
-
-  // Accesibilidad dinámica: Alertas para errores, Status para información
-  const isError = type === "error";
-
-  const toastElement = createElement("div", {
-    className: `toast toast--${type}${action ? " toast--with-action" : ""}`,
-    attributes: {
-      role: isError ? "alert" : "status",
-      "aria-live": isError ? "assertive" : "polite"
-    }
-  });
-
-  const textSpan = createElement("span", {
-    className: "toast-text",
-    textContent: message
-  });
-  toastElement.appendChild(textSpan);
-
-  if (action) {
-    const actionBtn = createElement("button", {
-      type: "button",
-      className: "toast-action-btn",
-      textContent: action.label
-    });
-    actionBtn.addEventListener("click", (e: MouseEvent) => {
-      e.stopPropagation();
-      action.onClick();
-      toastElement.remove();
-      if (toastFallbackTimer) clearTimeout(toastFallbackTimer);
-    });
-    toastElement.appendChild(actionBtn);
-  }
-
-  if (!action) {
-    // Limpieza automática basada en animación CSS (más preciso que setTimeout)
-    toastElement.addEventListener("animationend", (e: AnimationEvent) => {
-      // Solo eliminar si es la animación de salida (la última definida en CSS)
-      if (e.animationName.includes("out")) {
-        toastElement.remove();
-      }
-    });
-
-    // Fallback: Eliminar tras 8s si falla la animación
-    toastFallbackTimer = setTimeout(() => {
-      if (toastElement.isConnected) toastElement.remove();
-    }, 8000);
-
-    // Clic para cerrar inmediatamente
-    toastElement.addEventListener("click", () => {
-      toastElement.remove();
-      if (toastFallbackTimer) clearTimeout(toastFallbackTimer);
-    });
-  }
-
-  toastContainer.appendChild(toastElement);
-}
-
-// =================================================================
-//          2. BADGING API (Insignia en el icono de la PWA)
+//          1. BADGING API (Insignia en el icono de la PWA)
 // =================================================================
 
 /**
@@ -257,44 +163,6 @@ export async function clearAppBadge(): Promise<void> {
       console.warn("[Badging API] Error al limpiar insignia:", err);
     }
   }
-}
-
-/**
- * Notifica al usuario de los filtros incompatibles que se han eliminado al seleccionar un director o actor.
- */
-export function notifyRemovedPersonIncompatibleFilters(previousFilters: ActiveFilters): void {
-  const removed: string[] = [];
-  if (previousFilters.genre || (previousFilters.excludedGenres && previousFilters.excludedGenres.length > 0)) {
-    removed.push("género");
-  }
-  if (previousFilters.country || (previousFilters.excludedCountries && previousFilters.excludedCountries.length > 0)) {
-    removed.push("país");
-  }
-  if (previousFilters.studio) {
-    removed.push("estudio");
-  }
-  if (previousFilters.selection) {
-    removed.push("selección");
-  }
-  if (previousFilters.year && previousFilters.year !== "") {
-    removed.push("año");
-  }
-  if (previousFilters.mediaType && previousFilters.mediaType !== DEFAULTS.MEDIA_TYPE) {
-    removed.push("tipo");
-  }
-
-  if (removed.length === 0) return;
-
-  let message = "";
-  if (removed.length === 1) {
-    message = `Eliminado filtro de ${removed[0]}.`;
-  } else {
-    const last = removed[removed.length - 1];
-    const rest = removed.slice(0, -1).join(", ");
-    message = `Eliminados filtros de ${rest} y ${last}.`;
-  }
-
-  showToast(message, "info");
 }
 
 // =================================================================
@@ -522,235 +390,7 @@ export function prefetchNextPage(
 }
 
 // =================================================================
-//          3. ACCESIBILIDAD Y MODALES (Focus Trap)
-// =================================================================
-
-const FOCUSABLE_SELECTOR = 'a[href], button:not([disabled]), textarea:not([disabled]), input:not([type="hidden"]):not([disabled]), select:not([disabled]), [tabindex]:not([tabindex^="-"])';
-let focusTrapListener: ((e: KeyboardEvent) => void) | null = null;
-let lastFocusedElement: HTMLElement | null = null;
-
-function isVisible(el: HTMLElement): boolean {
-  // OPTIMIZACIÓN: checkVisibility es una API moderna ultrarrápida. 
-  // offsetWidth es el fallback, pero su uso fuerza un Reflow en el DOM.
-  if (el.checkVisibility) return el.checkVisibility();
-  return !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
-}
-
-function handleTrap(e: KeyboardEvent): void {
-  if (e.key !== "Tab") return;
-
-  const currentTarget = e.currentTarget as HTMLElement;
-  const focusables = Array.from(currentTarget.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(isVisible);
-  if (focusables.length === 0) { e.preventDefault(); return; }
-
-  const first = focusables[0];
-  const last = focusables[focusables.length - 1];
-
-  if (e.shiftKey && document.activeElement === first) {
-    e.preventDefault(); last.focus();
-  } else if (!e.shiftKey && document.activeElement === last) {
-    e.preventDefault(); first.focus();
-  }
-}
-
-export function openAccessibleModal(
-  modal: HTMLElement | null,
-  overlay: HTMLElement | null,
-  focusContent = true
-): void {
-  if (!modal) return;
-
-  // Accesibilidad: Garantizar atributos críticos si faltan en HTML
-  if (!modal.hasAttribute("role")) modal.setAttribute("role", "dialog");
-  if (!modal.hasAttribute("aria-modal")) modal.setAttribute("aria-modal", "true");
-
-  lastFocusedElement = document.activeElement as HTMLElement | null;
-  modal.hidden = false;
-  if (overlay) overlay.hidden = false;
-
-  const applyFocus = () => {
-    if (modal.hidden) return;
-    modal.focus({ preventScroll: true });
-
-    if (focusContent) {
-      const isTouchOrMobile = window.matchMedia("(max-width: 768px)").matches ||
-                             window.matchMedia("(pointer: coarse)").matches;
-      if (!isTouchOrMobile) {
-        const firstInput = modal.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
-        if (firstInput) firstInput.focus({ preventScroll: true });
-      }
-    }
-  };
-
-  if (typeof requestAnimationFrame === "function") {
-    requestAnimationFrame(applyFocus);
-  } else {
-    applyFocus();
-  }
-
-  // Activar trampa
-  if (focusTrapListener) modal.removeEventListener("keydown", focusTrapListener as EventListener);
-  focusTrapListener = handleTrap;
-  modal.addEventListener("keydown", focusTrapListener as EventListener);
-}
-
-export function closeAccessibleModal(modal: HTMLElement | null, overlay: HTMLElement | null): void {
-  if (!modal) return;
-
-  modal.hidden = true;
-  modal.style.viewTransitionName = "";
-  if (overlay) overlay.hidden = true;
-
-  if (focusTrapListener) {
-    modal.removeEventListener("keydown", focusTrapListener as EventListener);
-    focusTrapListener = null;
-  }
-
-  const targetToRestore = lastFocusedElement;
-  lastFocusedElement = null;
-  if (targetToRestore) {
-    const restoreFocus = () => {
-      if (!modal.hidden || !targetToRestore.isConnected) return;
-      if (isVisible(targetToRestore)) {
-        targetToRestore.focus({ preventScroll: true });
-      }
-    };
-    if (typeof requestAnimationFrame === "function") {
-      requestAnimationFrame(restoreFocus);
-    } else {
-      restoreFocus();
-    }
-  }
-}
-
-export function isMobileHistoryContext(): boolean {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
-  return window.matchMedia("(max-width: 768px)").matches ||
-    window.matchMedia("(pointer: coarse)").matches;
-}
-
-let pendingModalHistoryBacks = 0;
-let lastModalHistoryBackAt = 0;
-
-export function pushModalHistoryState(): void {
-  if (
-    isMobileHistoryContext() &&
-    typeof window !== "undefined" &&
-    window.history &&
-    !window.history.state?.modalOpen
-  ) {
-    window.history.pushState({ ...window.history.state, modalOpen: true }, "", window.location.href);
-  }
-}
-
-export function consumePendingModalHistoryBack(): boolean {
-  if (pendingModalHistoryBacks <= 0 || typeof window === "undefined") return false;
-  if (Date.now() - lastModalHistoryBackAt > 1000) {
-    pendingModalHistoryBacks = 0;
-    return false;
-  }
-  if (!window.history.state?.modalOpen) {
-    pendingModalHistoryBacks--;
-    return true;
-  }
-  return false;
-}
-
-export function popModalHistoryState(
-  options?: { fromPopstate?: boolean; suppressHistoryBack?: boolean; skipHistory?: boolean } | Event
-): void {
-  const isPopstate = Boolean(options && typeof options === "object" && "fromPopstate" in options && options.fromPopstate);
-  const suppressHistoryBack = Boolean(
-    options && typeof options === "object" && (
-      ("suppressHistoryBack" in options && options.suppressHistoryBack) ||
-      ("skipHistory" in options && options.skipHistory)
-    )
-  );
-
-  if (!isPopstate && !suppressHistoryBack && typeof window !== "undefined" && window.history?.state?.modalOpen) {
-    pendingModalHistoryBacks++;
-    lastModalHistoryBackAt = Date.now();
-    window.history.back();
-  }
-}
-
-/**
- * Conecta el gesto táctil de arrastre hacia abajo (Swipe down to dismiss) en modales con formato Bottom Sheet en móvil (<= 768px).
- * Devuelve una función de limpieza para remover los event listeners.
- */
-export function bindBottomSheetSwipeToDismiss(
-  modalEl: HTMLElement,
-  scrollContainer: HTMLElement,
-  onClose: () => void
-): () => void {
-  let startY = 0;
-  let startX = 0;
-  let isDragging = false;
-  let startTime = 0;
-  let currentY = 0;
-
-  const onTouchStart = (e: TouchEvent) => {
-    if (window.innerWidth > 768) return;
-    startY = e.touches[0].clientY;
-    startX = e.touches[0].clientX;
-    isDragging = false;
-    startTime = Date.now();
-    modalEl.classList.remove("is-dragging");
-  };
-
-  const onTouchMove = (e: TouchEvent) => {
-    if (window.innerWidth > 768) return;
-    const clientY = e.touches[0].clientY;
-    const clientX = e.touches[0].clientX;
-    const deltaY = clientY - startY;
-    const deltaX = clientX - startX;
-
-    if (!isDragging) {
-      if (Math.abs(deltaY) < 5 && Math.abs(deltaX) < 5) return;
-      // Solo iniciar arrastre hacia abajo si el scroll interno está en el tope
-      if (Math.abs(deltaY) > Math.abs(deltaX) && deltaY > 0 && scrollContainer.scrollTop <= 5) {
-        isDragging = true;
-        modalEl.classList.add("is-dragging");
-      }
-    }
-
-    if (isDragging) {
-      if (e.cancelable) e.preventDefault();
-      currentY = Math.max(0, deltaY);
-      modalEl.style.transform = `translate(-50%, ${currentY}px)`;
-    }
-  };
-
-  const endDrag = () => {
-    if (!isDragging) return;
-    modalEl.classList.remove("is-dragging");
-    const duration = Date.now() - startTime;
-    const velocityY = currentY / (duration || 1);
-
-    if (currentY > 100 || velocityY > 0.5) {
-      onClose();
-    } else {
-      modalEl.style.transform = "";
-    }
-    isDragging = false;
-    currentY = 0;
-  };
-
-  modalEl.addEventListener("touchstart", onTouchStart, { passive: true });
-  modalEl.addEventListener("touchmove", onTouchMove, { passive: false });
-  modalEl.addEventListener("touchend", endDrag, { passive: true });
-  modalEl.addEventListener("touchcancel", endDrag, { passive: true });
-
-  return () => {
-    modalEl.removeEventListener("touchstart", onTouchStart);
-    modalEl.removeEventListener("touchmove", onTouchMove);
-    modalEl.removeEventListener("touchend", endDrag);
-    modalEl.removeEventListener("touchcancel", endDrag);
-  };
-}
-
-// =================================================================
-//          4. HELPERS DE INTERFAZ GENERAL
+//          3. HELPERS DE INTERFAZ GENERAL
 // =================================================================
 
 export function updateTypeFilterUI(mediaType: "movies" | "series" | "all"): void {

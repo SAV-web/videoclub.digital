@@ -186,11 +186,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.stat-card-sublabel {
-  font-size: 0.7rem;
-  color: var(--profile-text-muted);
-}
-
 .profile-stat-card--stars {
   justify-content: center;
 }
@@ -212,12 +207,6 @@
 
 .profile-stars-container .star-icon-path--filled {
   fill: var(--color-brand-gold, #d4a347);
-}
-
-.stat-card-stars-text {
-  font-size: 0.82rem;
-  font-weight: 600;
-  color: var(--profile-accent, #d4a347);
 }
 
 .stat-card-action {

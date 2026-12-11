@@ -254,11 +254,6 @@ export function normalizeTextValue(value: unknown): string {
   return typeof value === "string" ? value.trim() : (value !== null && value !== undefined ? String(value).trim() : "");
 }
 
-export function normalizeNullableText(value: unknown): string | null {
-  const text = normalizeTextValue(value);
-  return text.length > 0 ? text : null;
-}
-
 function normalizeBoundedText(value: unknown, maxLength?: number): string {
   const text = normalizeTextValue(value);
   return maxLength && text.length > maxLength ? text.slice(0, maxLength).trimEnd() : text;

@@ -7,11 +7,10 @@
 // recordar lo que ya ha descargado y no pedirlo dos veces.
 // =================================================================
 
-import { CONFIG, IGNORED_ACTORS_SET, TEXT_FILTER_KEYS } from "./constants.js";
+import { CONFIG, IGNORED_ACTORS_SET } from "./constants.js";
 import { LRUCache } from "lru-cache";
-import { assignMappedMovieFields, createAbortableRequest, normalizeText, parseYearRangeRaw } from "./utils.js";
+import { createAbortableRequest, normalizeText, parseYearRangeRaw } from "./utils.js";
 
-import { getUserDataForMovie, updateUserDataForMovie, getAllUserMovieData, setUserMovieData, appEvents } from "./state.js";
 import {
   ERROR_CODES,
   createAppError,
@@ -21,45 +20,37 @@ import {
   toAppError,
   toSlug,
 } from "./contracts.js";
-import { Movie, ActiveFilters, ApiResponse, PersonDetails, MappedMovie } from "./types.js";
+import { ActiveFilters, ApiResponse, PersonDetails, MappedMovie } from "./types.js";
 import { OFFICIAL_GENRES, GENRE_SYNONYMS, GENRE_SLUG_MAP, COUNTRY_SLUG_MAP } from "../shared/slugs.js";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getSupabase } from "./supabaseClient.js";
-import { getCurrentSession, hasStoredAuthSessionOrHash } from "./authSession.js";
-import { saveCachedMovies, getCachedMoviesByIds, getCachedMoviesCount, getAllLocalEntries, mergeRemoteEntries } from "./localStore.js";
-import { scheduleSync } from "./syncManager.js";
+import {
+  queryCache,
+  createCanonicalCacheKey,
+  shapeRawMovieRow,
+  shapeAndMapRawMovieRow,
+} from "./apiCache.js";
+import {
+  invalidateMyListQueryCache,
+  getLocalMyListResponse,
+  revalidateMyListInBackground,
+  scheduleMyListBackgroundRevalidation,
+  fetchMyListMovies,
+} from "./myListApi.js";
 
-// Re-exportamos getSupabase para preservar compatibilidad con tests y módulos externos
-export { getSupabase };
+// Re-exportamos API cohesiva para preservar compatibilidad total con módulos y tests existentes
+export {
+  getSupabase,
+  queryCache,
+  createCanonicalCacheKey,
+  shapeRawMovieRow,
+  invalidateMyListQueryCache,
+  getLocalMyListResponse,
+  revalidateMyListInBackground,
+  scheduleMyListBackgroundRevalidation,
+};
 
 // --- SISTEMA DE CACHÉ ---
-
-// TTL de 30 minutos: el catálogo es estable y no requiere refresco inmediato.
-export const queryCache = new LRUCache<string, ApiResponse>({
-  max: 300, // Guardar hasta 300 páginas de resultados
-  ttl: 1000 * 60 * 30,
-  updateAgeOnGet: true,
-});
-
-const MY_LIST_REVALIDATE_COOLDOWN_MS = 30_000;
-const lastMyListRevalidationAt = new Map<string, number>();
-
-/**
- * Invalida únicamente las entradas de queryCache asociadas a Mi Lista (MODO A)
- * cuando cambian los datos del usuario (puntuación, watchlist, importación o revalidación).
- */
-export function invalidateMyListQueryCache(): void {
-  lastMyListRevalidationAt.clear();
-  for (const key of queryCache.keys()) {
-    if (key.includes('"myList":')) {
-      queryCache.delete(key);
-    }
-  }
-}
-
-appEvents.on("userMovieDataChanged", invalidateMyListQueryCache);
-appEvents.on("userDataUpdated", invalidateMyListQueryCache);
-
 
 // TTL corto (5 min): optimiza la escritura repetitiva sin consumir mucha memoria.
 const suggestionsCache = new LRUCache<string, string[]>({
@@ -76,37 +67,6 @@ export const parseYearRange = (y: string | null | undefined): { start: number | 
     start: min <= CONFIG.YEAR_MIN ? null : min,
     end: max >= CONFIG.YEAR_MAX ? null : max
   };
-};
-
-// Crea una firma única para recordar una búsqueda exacta (Ej: "accion-pagina-2")
-export const createCanonicalCacheKey = (filters: ActiveFilters & { explicitOffset?: number | null }, page: number, pageSize: number): string => {
-  const norm: Record<string, unknown> = {};
-
-  Object.keys(filters).sort().forEach(k => {
-    const v = filters[k as keyof ActiveFilters];
-
-    // Ignorar valores nulos, vacíos o arrays sin longitud
-    if (v === null || v === undefined || v === "" || (Array.isArray(v) && v.length === 0)) return;
-
-    if (Array.isArray(v)) {
-      // Clonar profundamente el array de strings/numbers convirtiéndolos a texto plano para evitar mutación externa
-      const clonedArray = v.map(x => (x !== null && x !== undefined) ? String(x) : "");
-
-      if (TEXT_FILTER_KEYS.has(k)) {
-        norm[k] = clonedArray.map(x => x.trim().toLowerCase()).sort();
-      } else {
-        norm[k] = clonedArray.sort();
-      }
-    } else if (typeof v === "object") {
-      // Clonado JSON profundo preventivo por si el filtro se expande con sub-estructuras
-      norm[k] = JSON.parse(JSON.stringify(v));
-    } else {
-      // Tratamiento seguro de tipos primitivos
-      norm[k] = TEXT_FILTER_KEYS.has(k) ? String(v).trim().toLowerCase() : v;
-    }
-  });
-
-  return JSON.stringify({ filters: norm, page, pageSize });
 };
 
 // Traduce lo que pide el usuario al idioma que entiende el servidor SQL
@@ -146,63 +106,6 @@ export function stateToRpcParams(
 
 // Evita que pidamos exactamente los mismos datos a la BD dos veces al mismo tiempo
 const inFlightRequests = new Map<string, Promise<ApiResponse>>();
-
-import type { SupabaseMovieRow } from "./types.js";
-
-type RawMovieRow = Partial<SupabaseMovieRow> & Record<string, unknown>;
-
-/**
- * Normaliza una fila cruda de la tabla movies o un join de Supabase al tipo unificado Movie.
- * Efecto secundario: Si mRaw contiene la propiedad user_movie_entries, sincroniza
- * automáticamente el estado global de valoraciones del usuario (userMovieData).
- */
-export function shapeRawMovieRow(mRaw: unknown): Movie {
-  const m = (mRaw || {}) as RawMovieRow;
-
-  if (m.id && m.user_movie_entries) {
-    const rawEntry = Array.isArray(m.user_movie_entries) ? m.user_movie_entries[0] : m.user_movie_entries;
-    if (rawEntry && typeof rawEntry === "object") {
-      const existing = getUserDataForMovie(m.id);
-      if (!existing) {
-        updateUserDataForMovie(m.id, { rating: rawEntry.rating, onWatchlist: rawEntry.on_watchlist, note: rawEntry.note || null });
-      }
-    }
-  }
-
-  const isSeries = m.type && String(m.type).toLowerCase().startsWith("s");
-  const fallbackSlug = m.title ? `${toSlug(String(m.title))}${m.year ? `-${m.year}` : ""}` : "";
-  const slug = (typeof m.slug === "string" && m.slug.length > 0) ? m.slug : fallbackSlug;
-
-  // Destructuring evita `delete` posterior sobre el objeto retornado y preserva la hidden class en V8
-  const { countries: rawCountries, user_movie_entries: _rawEntries, ...rest } = m;
-
-  return {
-    ...rest,
-    slug,
-    genres: (m.genres || m.genres_list || null),
-    directors: (m.directors || m.directors_list || null),
-    actors: (m.actors || m.actors_list || null),
-    genres_list: (m.genres_list || m.genres || null),
-    directors_list: (m.directors_list || m.directors || null),
-    actors_list: (m.actors_list || m.actors || null),
-    original_title: m.original_title || m.title || null,
-    year_end: isSeries ? m.year_end : null,
-    episodes: isSeries ? m.episodes : null,
-    country: rawCountries?.name || m.country || null,
-    country_code: rawCountries?.code || m.country_code || null,
-    last_synced_at: typeof m.last_synced_at === "number"
-      ? m.last_synced_at
-      : (m.last_synced_at ? Math.floor(new Date(m.last_synced_at).getTime() / 1000) : 0)
-  } as unknown as Movie;
-}
-
-/**
- * Normaliza y mapea una fila cruda a MappedMovie en una sola asignación de objeto (sin doble clonado).
- */
-function shapeAndMapRawMovieRow(mRaw: unknown): MappedMovie {
-  const shaped = shapeRawMovieRow(mRaw);
-  return assignMappedMovieFields(shaped as unknown as Record<string, unknown>, shaped);
-}
 
 
 /**
@@ -274,303 +177,6 @@ async function executeCatalogRpc(
   return await query;
 }
 
-/**
- * Construye la respuesta de Mi Lista directamente desde IndexedDB y memoria (Local-First),
- * permitiendo render instantáneo (0 ms) en modo offline, degradación de red o precarga.
- */
-export async function getLocalMyListResponse(
-  filters: ActiveFilters,
-  page: number,
-  pageSize: number,
-  requestCount: boolean,
-  explicitOffset: number | null = null
-): Promise<ApiResponse | null> {
-  try {
-    let userEntries = getAllUserMovieData();
-
-    // Si la memoria aún está vacía (arranque en frío o recarga F5), hidratar desde IndexedDB
-    if (Object.keys(userEntries).length === 0) {
-      const localEntries = await getAllLocalEntries();
-      if (Object.keys(localEntries).length > 0) {
-        setUserMovieData(localEntries);
-        userEntries = localEntries;
-      }
-    }
-
-    const targetIds: number[] = [];
-
-    for (const [idStr, entry] of Object.entries(userEntries)) {
-      if (!entry) continue;
-      const id = Number(idStr);
-      if (!Number.isFinite(id)) continue;
-
-      if (filters.myList === "watchlist" && entry.onWatchlist) {
-        targetIds.push(id);
-      } else if (filters.myList === "rated" && entry.rating !== null) {
-        targetIds.push(id);
-      } else if (filters.myList === "mixed" && (entry.onWatchlist || entry.rating !== null)) {
-        targetIds.push(id);
-      }
-    }
-
-    if (targetIds.length === 0) {
-      // Si el usuario está identificado pero la base local no tiene entradas para esta lista,
-      // delegar a la red (Supabase) en lugar de asumir lista vacía prematuramente
-      if (Object.keys(userEntries).length === 0 && hasStoredAuthSessionOrHash()) {
-        return null;
-      }
-      return { total: 0, items: [] };
-    }
-
-    // Para listas extensas, comprobar primero en O(1) si cached_movies contiene suficientes registros
-    // antes de lanzar cientos/miles de lecturas individuales en IndexedDB condenadas a fallar.
-    if (targetIds.length > 50) {
-      const totalCached = await getCachedMoviesCount();
-      if (totalCached < targetIds.length) return null;
-    }
-
-    // Recuperar las fichas disponibles en cached_movies
-    const cachedMap = await getCachedMoviesByIds(targetIds);
-    if (cachedMap.size === 0) return null;
-    if (cachedMap.size < targetIds.length) return null;
-
-    // Mapear a MappedMovie
-    const availableMovies: MappedMovie[] = [];
-    for (const id of targetIds) {
-      const rawMovie = cachedMap.get(id);
-      if (rawMovie) {
-        availableMovies.push(shapeAndMapRawMovieRow(rawMovie));
-      }
-    }
-
-    if (availableMovies.length === 0) return null;
-
-    // Filtrar por tipo de medio (mediaType)
-    let filtered = availableMovies;
-    if (filters.mediaType === "movies") {
-      filtered = filtered.filter(m => !m.isSeries && (!m.type || !m.type.toLowerCase().startsWith("s")));
-    } else if (filters.mediaType === "series") {
-      filtered = filtered.filter(m => m.isSeries || (m.type && m.type.toLowerCase().startsWith("s")));
-    }
-
-    // Ordenar según filters.sort
-    const [sortField, sortDirection] = (filters.sort || "relevance,asc").split(",");
-    const isAsc = sortDirection === "asc";
-
-    filtered.sort((a, b) => {
-      const recordA = a as unknown as Record<string, unknown>;
-      const recordB = b as unknown as Record<string, unknown>;
-      const valA = recordA[sortField];
-      const valB = recordB[sortField];
-
-      const aHasVal = valA !== undefined && valA !== null;
-      const bHasVal = valB !== undefined && valB !== null;
-
-      if (aHasVal && !bHasVal) return -1;
-      if (!aHasVal && bHasVal) return 1;
-
-      if (aHasVal && bHasVal) {
-        if (typeof valA === "number" && typeof valB === "number") {
-          const diff = isAsc ? valA - valB : valB - valA;
-          if (diff !== 0) return diff;
-        } else {
-          const cmp = String(valA ?? "").localeCompare(String(valB ?? ""), "es", { sensitivity: "base" });
-          if (cmp !== 0) return isAsc ? cmp : -cmp;
-        }
-      }
-
-      // Desempate canónico idéntico a PostgreSQL (ORDER BY ... ASC, id ASC)
-      return a.id - b.id;
-    });
-
-    const total = requestCount ? filtered.length : -1;
-    const start = explicitOffset !== null ? explicitOffset : (page - 1) * pageSize;
-    const items = filtered.slice(start, start + pageSize);
-
-    return normalizeMoviesResponse({ total, items });
-  } catch {
-    return null;
-  }
-}
-
-const MY_LIST_SELECT_FIELDS =
-  "id, title, original_title, year, year_end, type, relevance, " +
-  "genres:genres_list, directors:directors_list, actors:actors_list, " +
-  "minutes, slug, fa_id, fa_rating, fa_votes, " +
-  "imdb_id, imdb_rating, imdb_votes, avg_rating, " +
-  "synopsis, thumbhash_st, last_synced_at, " +
-  "episodes, wikipedia, selections_list, studios_list, justwatch, " +
-  "countries(name, code)";
-
-interface MyListQueryOptions {
-  includeUpdatedAt?: boolean;
-  headOnly?: boolean;
-  requestCount?: boolean;
-  signal?: AbortSignal | null;
-}
-
-/**
- * Construye la consulta tipada sobre `movies` + `user_movie_entries` para Mi Lista (MODO A),
- * unificando proyección, filtros de lista/tipo de medio y ordenación canónica.
- */
-function buildMyListMoviesQuery(
-  supabase: SupabaseClient,
-  userId: string,
-  filters: ActiveFilters,
-  { includeUpdatedAt = false, headOnly = false, requestCount = false, signal = null }: MyListQueryOptions = {}
-) {
-  const selectCols = headOnly
-    ? "id, user_movie_entries!inner(user_id)"
-    : `${MY_LIST_SELECT_FIELDS}, user_movie_entries!inner(user_id, rating, on_watchlist, note${includeUpdatedAt ? ", updated_at" : ""})`;
-
-  let query = supabase
-    .from("movies")
-    .select(selectCols, {
-      ...(requestCount || headOnly ? { count: "exact" as const } : {}),
-      ...(headOnly ? { head: true } : {}),
-    })
-    .eq("user_movie_entries.user_id", userId);
-
-  if (signal) query = query.abortSignal(signal);
-
-  if (filters.myList === "rated") query = query.not("user_movie_entries.rating", "is", null);
-  else if (filters.myList === "watchlist") query = query.eq("user_movie_entries.on_watchlist", true);
-  else query = query.or("on_watchlist.eq.true,rating.not.is.null", { referencedTable: "user_movie_entries" });
-
-  if (filters.mediaType === "movies") query = query.or("type.is.null,type.not.ilike.S%");
-  else if (filters.mediaType === "series") query = query.ilike("type", "S%");
-
-  if (!headOnly) {
-    const [sortField, sortDirection] = (filters.sort || "relevance,asc").split(",");
-    if (sortField === "relevance") query = query.order("relevance", { ascending: true }).order("id", { ascending: true });
-    else query = query.order(sortField, { ascending: sortDirection === "asc", nullsFirst: false }).order("id", { ascending: true });
-  }
-
-  return query;
-}
-
-/**
- * Revalida Mi Lista en segundo plano contra Supabase sin bloquear el hilo principal.
- * Si detecta novedades o discrepancias respecto a la caché local, actualiza IndexedDB
- * y emite 'userDataUpdated' para refrescar el estado de la UI.
- */
-export function revalidateMyListInBackground(
-  userId: string,
-  filters: ActiveFilters,
-  page: number,
-  pageSize: number,
-  requestCount: boolean,
-  currentLocalRes: ApiResponse,
-  explicitOffset: number | null = null
-): void {
-  setTimeout(async () => {
-    try {
-      const supabase = await getSupabase();
-      const query = buildMyListMoviesQuery(supabase, userId, filters, {
-        includeUpdatedAt: true,
-        requestCount,
-      });
-
-      const start = explicitOffset !== null ? explicitOffset : (page - 1) * pageSize;
-      const { data, error, count } = await query.range(start, start + pageSize - 1) as unknown as {
-        data: Array<Record<string, unknown>> | null;
-        error: unknown;
-        count: number | null;
-      };
-
-      if (error || !data) return;
-
-      const remoteItems = (data || []).map(shapeAndMapRawMovieRow);
-      if (remoteItems.length > 0) {
-        saveCachedMovies(remoteItems).catch(() => {});
-      }
-
-      const localIds = (currentLocalRes.items || []).map(m => m.id);
-      const remoteIds = remoteItems.map(m => m.id);
-      const currentEntries = getAllUserMovieData();
-      const hasRatingDifferences = (data || []).some(mRaw => {
-        if (!mRaw.id || !mRaw.user_movie_entries) return false;
-        const raw = Array.isArray(mRaw.user_movie_entries) ? mRaw.user_movie_entries[0] : mRaw.user_movie_entries;
-        if (!raw || typeof raw !== "object") return false;
-        const local = currentEntries[String(mRaw.id)];
-        if (!local) return true;
-        const remoteRating = raw.rating !== undefined ? raw.rating : null;
-        const remoteWatchlist = Boolean(raw.on_watchlist);
-        return local.rating !== remoteRating || local.onWatchlist !== remoteWatchlist;
-      });
-
-      const hasDifferences = localIds.length !== remoteIds.length ||
-        localIds.some((id, idx) => id !== remoteIds[idx]) ||
-        hasRatingDifferences ||
-        (requestCount && count !== undefined && count !== currentLocalRes.total);
-
-      if (hasDifferences) {
-        const remoteEntries: Array<{
-          movie_id: number;
-          rating: number | null;
-          on_watchlist: boolean;
-          updated_at?: string | null;
-        }> = [];
-
-        for (const mRaw of data || []) {
-          if (mRaw.id && mRaw.user_movie_entries) {
-            const rawEntry = Array.isArray(mRaw.user_movie_entries) ? mRaw.user_movie_entries[0] : mRaw.user_movie_entries;
-            if (rawEntry && typeof rawEntry === "object") {
-              remoteEntries.push({
-                movie_id: Number(mRaw.id),
-                rating: rawEntry.rating !== undefined ? rawEntry.rating : null,
-                on_watchlist: Boolean(rawEntry.on_watchlist),
-                updated_at: rawEntry.updated_at || null
-              });
-            }
-          }
-        }
-
-        if (remoteEntries.length > 0) {
-          const { mergedMap, hasLocalChangesToUpload } = await mergeRemoteEntries(remoteEntries);
-          setUserMovieData(mergedMap);
-          if (hasLocalChangesToUpload) {
-            scheduleSync(100);
-          }
-        }
-
-        appEvents.emit("userDataUpdated");
-        const queryKey = createCanonicalCacheKey({ ...filters, explicitOffset }, page, pageSize);
-        queryCache.set(queryKey, normalizeMoviesResponse<MappedMovie>({ total: count ?? -1, items: remoteItems }));
-        appEvents.emit("myList:revalidated");
-      }
-    } catch {
-      // Silenciar errores en segundo plano sin alterar la experiencia visual
-    }
-  }, 50);
-}
-
-export function scheduleMyListBackgroundRevalidation(
-  filters: ActiveFilters,
-  page: number,
-  pageSize: number,
-  requestCount: boolean,
-  currentLocalRes: ApiResponse,
-  explicitOffset: number | null = null
-): void {
-  if (typeof navigator !== "undefined" && !navigator.onLine) return;
-  const queryKey = createCanonicalCacheKey({ ...filters, explicitOffset }, page, pageSize);
-  const lastAt = lastMyListRevalidationAt.get(queryKey) ?? 0;
-  const now = Date.now();
-  if (now - lastAt < MY_LIST_REVALIDATE_COOLDOWN_MS) return;
-
-  lastMyListRevalidationAt.set(queryKey, now);
-  getCurrentSession().then(session => {
-    if (session?.user) {
-      revalidateMyListInBackground(session.user.id, filters, page, pageSize, requestCount, currentLocalRes, explicitOffset);
-    } else {
-      lastMyListRevalidationAt.delete(queryKey);
-    }
-  }).catch(() => {
-    lastMyListRevalidationAt.delete(queryKey);
-  });
-}
-
 // Trae las películas principales para pintar el muro
 export function fetchMovies(
   activeFilters: Partial<ActiveFilters>,
@@ -625,109 +231,17 @@ export function fetchMovies(
   promise = (async () => {
 
     try {
-      // MODO A: MI LISTA (Películas privadas del usuario)
+      // MODO A: MI LISTA (Películas privadas del usuario — delega a myListApi.ts)
       if (normFilters.myList) {
-        const isOffline = typeof navigator !== "undefined" && !navigator.onLine;
-
-        // 1. Intento de resolución Local-First (0 ms) si tenemos los datos completos en IndexedDB
-        const localRes = await getLocalMyListResponse(normFilters, normPage, normPageSize, normRequestCount, normExplicitOffset);
-
-        if (localRes !== null) {
-          if (!signal?.aborted) {
-            const existing = queryCache.get(queryKey);
-            if (existing && existing.total >= 0 && localRes.total < 0) {
-              localRes.total = existing.total;
-            }
-            queryCache.set(queryKey, localRes);
-          }
-          scheduleMyListBackgroundRevalidation(normFilters, normPage, normPageSize, normRequestCount, localRes, normExplicitOffset);
-          return localRes;
-        }
-
-        // 2. Si la caché local es insuficiente o está vacía, acudimos a la red
-        if (isOffline) {
-
-
-          return { total: 0, items: [] };
-        }
-
-        const session = await getCurrentSession();
-        if (!session?.user) {
-
-
-
-          return { total: 0, items: [] };
-        }
-
-        try {
-          const supabase = await getSupabase();
-          const query = buildMyListMoviesQuery(supabase, session.user.id, normFilters, {
-            requestCount: normRequestCount,
-            signal,
-          });
-
-          const start = normExplicitOffset !== null ? normExplicitOffset : (normPage - 1) * normPageSize;
-          const { data, error, count } = await query.range(start, start + normPageSize - 1) as unknown as {
-            data: unknown[] | null;
-            error: { code?: string; status?: number; message?: string } | null;
-            count: number | null;
-          };
-
-          if (error) {
-            if (isAbortError(error, signal)) throw { name: "AbortError" };
-
-            // Si PostgREST devuelve 416 (PGRST103: Requested range not satisfiable),
-            // significa que el rango solicitado sobrepasa el número total de registros disponibles.
-            const isRangeError = error.code === 'PGRST103' ||
-              error.status === 416 ||
-              (typeof error.message === 'string' && error.message.toLowerCase().includes('range not satisfiable'));
-
-            if (isRangeError) {
-              let exactTotal = typeof count === 'number' && count >= 0 ? count : -1;
-              if (exactTotal < 0 && normRequestCount) {
-                try {
-                  const countRes = await buildMyListMoviesQuery(supabase, session.user.id, normFilters, {
-                    headOnly: true,
-                    requestCount: true,
-                  });
-                  if (typeof countRes.count === 'number') {
-                    exactTotal = countRes.count;
-                  }
-                } catch {
-                  // Fallback silencioso
-                }
-              }
-              return normalizeMoviesResponse({ total: exactTotal, items: [] });
-            }
-
-            // Resiliencia: si Supabase devuelve error de red/timeout, recurrir a la caché local
-            const fallbackRes = await getLocalMyListResponse(normFilters, normPage, normPageSize, normRequestCount, normExplicitOffset);
-            if (fallbackRes && fallbackRes.items.length > 0) return fallbackRes;
-            throw toAppError(error, ERROR_CODES.DATABASE, "No se pudo cargar tu lista.");
-          }
-
-          const items = (data || []).map(shapeAndMapRawMovieRow);
-
-          if (items.length > 0) {
-            saveCachedMovies(items).catch(() => {});
-          }
-
-          const result = normalizeMoviesResponse<MappedMovie>({ total: normRequestCount ? (count || 0) : -1, items });
-          if (!signal?.aborted) {
-            const existing = queryCache.get(queryKey);
-            if (existing && existing.total >= 0 && result.total < 0) {
-              result.total = existing.total;
-            }
-            queryCache.set(queryKey, result);
-            lastMyListRevalidationAt.set(queryKey, Date.now());
-          }
-          return result;
-        } catch (err: unknown) {
-          if (isAbortError(err, signal)) throw err;
-          const fallbackRes = await getLocalMyListResponse(normFilters, normPage, normPageSize, normRequestCount, normExplicitOffset);
-          if (fallbackRes && fallbackRes.items.length > 0) return fallbackRes;
-          throw err;
-        }
+        return await fetchMyListMovies(
+          normFilters,
+          normPage,
+          normPageSize,
+          normRequestCount,
+          normExplicitOffset,
+          queryKey,
+          signal
+        );
       }
 
       // MODO B: CATÁLOGO PÚBLICO (Motor potente con reintento resiliente para cold-starts)

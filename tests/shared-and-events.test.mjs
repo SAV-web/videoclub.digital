@@ -355,24 +355,24 @@ describe("src/shared/formatters.ts (Formateadores y Reglas de Negocio Compartida
   });
 
   test("Equivalencia SPA vs SEO en formateadores unificados", () => {
-    // 1. isSeriesType y isMovieSeries
+    // 1. isSeriesType
     assert.equal(
       sharedFormatters.isSeriesType("S"),
-      utilsModule.isMovieSeries("S"),
+      utilsModule.isSeriesType("S"),
     );
     assert.equal(
       sharedFormatters.isSeriesType("M"),
-      utilsModule.isMovieSeries("M"),
+      utilsModule.isSeriesType("M"),
     );
 
-    // 2. formatYear y formatYearRange
+    // 2. formatYear
     assert.equal(
       sharedFormatters.formatYear(1994, null, false),
-      utilsModule.formatYearRange(1994, null, false),
+      utilsModule.formatYear(1994, null, false),
     );
     assert.equal(
       sharedFormatters.formatYear(2017, "2020", true),
-      utilsModule.formatYearRange(2017, "2020", true),
+      utilsModule.formatYear(2017, "2020", true),
     );
 
     // 3. formatRuntime y formatModalDuration

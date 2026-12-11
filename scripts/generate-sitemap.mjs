@@ -12,7 +12,6 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
 import { createSupabaseAnonScriptClient, queryWithRetry } from "./helpers/supabase-script.mjs";
 import { startViteSsrServer } from "./helpers/vite-ssr.mjs";
@@ -158,41 +157,18 @@ ${urlEntries.join("\n")}
 </urlset>
 `;
 
-  const sitemapGz = zlib.gzipSync(Buffer.from(sitemapXml, "utf8"), { level: 9 });
-
-  const sitemapIndexXml = `<?xml version="1.0" encoding="UTF-8"?>
-<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <sitemap>
-    <loc>${SITE_ORIGIN}/sitemap.xml</loc>
-  </sitemap>
-  <sitemap>
-    <loc>${SITE_ORIGIN}/sitemap.xml.gz</loc>
-  </sitemap>
-</sitemapindex>
-`;
-
   if (!fs.existsSync(publicDir)) {
     fs.mkdirSync(publicDir, { recursive: true });
   }
 
   const publicSitemapPath = path.join(publicDir, "sitemap.xml");
   fs.writeFileSync(publicSitemapPath, sitemapXml, "utf8");
-  const publicSitemapGzPath = path.join(publicDir, "sitemap.xml.gz");
-  fs.writeFileSync(publicSitemapGzPath, sitemapGz);
-  const publicSitemapIndexPath = path.join(publicDir, "sitemap-index.xml");
-  fs.writeFileSync(publicSitemapIndexPath, sitemapIndexXml, "utf8");
   console.log(`✓ Sitemap generado con éxito en: ${publicSitemapPath} (${Math.round(Buffer.byteLength(sitemapXml) / 1024)} KB)`);
-  console.log(`✓ Sitemap comprimido (Gzip) generado en: ${publicSitemapGzPath} (${Math.round(sitemapGz.length / 1024)} KB)`);
-  console.log(`✓ Sitemap Index generado con éxito en: ${publicSitemapIndexPath}`);
 
   if (fs.existsSync(distDir)) {
     const distSitemapPath = path.join(distDir, "sitemap.xml");
     fs.writeFileSync(distSitemapPath, sitemapXml, "utf8");
-    const distSitemapGzPath = path.join(distDir, "sitemap.xml.gz");
-    fs.writeFileSync(distSitemapGzPath, sitemapGz);
-    const distSitemapIndexPath = path.join(distDir, "sitemap-index.xml");
-    fs.writeFileSync(distSitemapIndexPath, sitemapIndexXml, "utf8");
-    console.log(`✓ Sitemaps sincronizados en dist/`);
+    console.log(`✓ Sitemap sincronizado en dist/`);
   }
 }
 
@@ -201,19 +177,11 @@ generateSitemap().catch((err) => {
   const publicSitemapPath = path.join(publicDir, "sitemap.xml");
   if (fs.existsSync(publicSitemapPath) && fs.statSync(publicSitemapPath).size > 1000) {
     console.warn(`\n⚠️  [SITEMAP FALLBACK] No se pudo regenerar el sitemap desde Supabase tras reintentos.`);
-    console.warn(`⚠️  Conservando sitemaps preexistentes en public/ (${Math.round(fs.statSync(publicSitemapPath).size / 1024)} KB).`);
+    console.warn(`⚠️  Conservando sitemap preexistente en public/ (${Math.round(fs.statSync(publicSitemapPath).size / 1024)} KB).`);
     console.warn(`⚠️  El build continuará con el sitemap previo sin abortar el despliegue de producción.\n`);
     if (fs.existsSync(distDir)) {
       const distSitemapPath = path.join(distDir, "sitemap.xml");
       fs.copyFileSync(publicSitemapPath, distSitemapPath);
-      const publicSitemapGzPath = path.join(publicDir, "sitemap.xml.gz");
-      if (fs.existsSync(publicSitemapGzPath)) {
-        fs.copyFileSync(publicSitemapGzPath, path.join(distDir, "sitemap.xml.gz"));
-      }
-      const publicSitemapIndexPath = path.join(publicDir, "sitemap-index.xml");
-      if (fs.existsSync(publicSitemapIndexPath)) {
-        fs.copyFileSync(publicSitemapIndexPath, path.join(distDir, "sitemap-index.xml"));
-      }
     }
     process.exit(0);
   }

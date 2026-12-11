@@ -71,7 +71,6 @@ export const DEFAULTS = {
  */
 export const CSS_CLASSES = {
   ACTIVE: "active",
-  DISABLED: "disabled",
   IS_SCROLLED: "is-scrolled",
   IS_INTERACTIVE: "is-interactive",
   SIDEBAR_OPEN: "sidebar-is-open",
@@ -85,12 +84,10 @@ export const CSS_CLASSES = {
   IS_DRAGGING: "is-dragging",
   IS_FETCHING: "is-fetching",
   DARK_MODE: "dark-mode",
-  IS_SCROLLING: "is-scrolling",
   HERO_SCROLLED_AWAY: "is-scrolled-away",
 
   // Componentes
   MOVIE_CARD: "movie-card",
-  FILTER_PILL_REMOVE_BTN: "remove-filter-btn",
   SIDEBAR_AUTOCOMPLETE_ITEM: "sidebar-autocomplete-item",
   HAS_USER_RATING: "has-user-rating",
   IS_RATING_PREVIEW: "is-rating-preview",
@@ -135,10 +132,6 @@ export const SELECTORS = {
   COUNTRY_CONTAINER: '[data-template="country-container"]',
   COUNTRY_FLAG: '[data-template="country-flag"]',
   DURATION: '[data-template="duration"]',
-  FA_LINK: '[data-template="fa-link"]',
-  FA_RATING: '[data-template="fa-rating"]',
-  IMDB_LINK: '[data-template="imdb-link"]',
-  IMDB_RATING: '[data-template="imdb-rating"]',
   GENRE: '[data-template="genre"]',
   ACTORS: '[data-template="actors"]',
   SYNOPSIS: '[data-template="synopsis"]',
@@ -156,7 +149,6 @@ export const ICONS = {
   SQUARE_STOP: `<svg class="sidebar-icon" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect></svg>`,
   REWIND: `<svg class="sidebar-icon" aria-hidden="true"><use href="#icon-rewind"></use></svg>`,
   FORWARD: `<svg class="sidebar-icon" aria-hidden="true"><use href="#icon-forward"></use></svg>`,
-  PLAY: `<svg class="sidebar-icon" aria-hidden="true"><use href="#icon-play-filter"></use></svg>`,
   PAUSE_SMALL: `<svg class="sidebar-icon" aria-hidden="true"><use href="#icon-trash"></use></svg>`,
   CHEVRON_RIGHT: `<svg class="chevron-icon" width="16" height="16" aria-hidden="true"><use href="#icon-chevron-right"></use></svg>`,
   POPCORN: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7 3 5m6 1V3m4 4 2-2"/><circle cx="9" cy="13" r="3"/><path d="M11.83 12H20a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h2.17M16 16h2"/></svg>`,

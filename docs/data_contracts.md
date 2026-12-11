@@ -114,12 +114,14 @@ SELECT * FROM public.run_data_tests();
 > **Ejecución por bloques en Supabase Studio:** Si la ingesta actualiza miles de filas y supera el *timeout* HTTP del *proxy* del SQL Editor web (`"Unable to reach the server"`), ejecuta el script en tres pasos independientes: (1) `SELECT public.process_staging_data();`, (2) `REFRESH MATERIALIZED VIEW CONCURRENTLY ...` + sentencias `ANALYZE`, y (3) `SELECT * FROM public.run_data_tests();`.
 
 ### Paso 3: Integración Continua en GitHub Actions (DataOps Runner)
-Para garantizar que ninguna mutación en la base de datos quede sin auditar y que ningún despliegue suba datos corruptos, el script [`scripts/run-data-tests.mjs`](../scripts/run-data-tests.mjs) invoca `run_data_tests()` de forma desatendida mediante Supabase RPC:
+Para auditar de forma continua la integridad del catálogo sin penalizar ni acoplar el ciclo rápido de despliegues del frontend/Worker a llamadas pesadas de BD, el script [`scripts/run-data-tests.mjs`](../scripts/run-data-tests.mjs) invoca `run_data_tests()` de forma desatendida mediante Supabase RPC (con `SUPABASE_SERVICE_ROLE_KEY`):
 
-1. **Puerta de Calidad en Despliegue ([`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml))**:
-   Se ejecuta antes de publicar el despliegue atómico a Cloudflare Edge (Worker & Static Assets). Si un test con severidad `ERROR` falla, el build se detiene.
-2. **Auditoría Programada Diaria ([`.github/workflows/data-audit.yml`](../.github/workflows/data-audit.yml))**:
-   Se dispara cada madrugada a las 03:00 UTC en modo `--strict`, generando alertas en el repositorio si se detecta cualquier anomalía o huérfano.
+1. **Auditoría Programada Diaria ([`.github/workflows/data-audit.yml`](../.github/workflows/data-audit.yml))**:
+   Se dispara cada madrugada a las 03:00 UTC en modo `--strict` (y puede lanzarse manualmente vía `workflow_dispatch`), generando alertas en el repositorio si se detecta cualquier anomalía o registro huérfano.
+2. **Certificación Post-Ingesta Manual ([`database/etl/ingest.sql`](../database/etl/ingest.sql))**:
+   Se ejecuta inmediatamente tras cada carga ETL de nuevos títulos o biografías VIP.
+
+*(Nota: [`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml) valida `npm run check`, `npm run test` y `npm run build` sin bloquearse por consultas de auditoría de datos).*
 
 ```bash
 # Ejecución local o manual:

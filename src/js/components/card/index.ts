@@ -29,15 +29,18 @@ import {
   updateCardUI,
   adjustQuickViewNoteHeight,
   applyLqipImage,
+  createCardElement,
+  ensureCardBackHydrated
+} from "./cardElement.js";
+
+import {
   populatePersonFields,
   type PopulatePersonOptions,
-  createCardElement,
   createPersonCardElement,
   createDualPersonCardElement,
   createCollectionCardElement,
   createStudioCardElement,
-  ensureCardBackHydrated
-} from "./cardElement.js";
+} from "./vipCards.js";
 
 import {
   disposeCardEvents,

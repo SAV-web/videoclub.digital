@@ -14,10 +14,13 @@ Esta guía documenta la puesta en marcha de **Cloudflare** como origen de produc
    - Taxonomías cerradas (`/genero/:slug/`, `/pais/:slug/`, `/estudio/:slug/`, `/seleccion/:slug/`) con muros de 42 tarjetas oficiales.
    - Reverso canónico de tarjeta idéntico a la SPA (enlace a ficha en el título original, sinopsis fluida y botón `+`).
 6. **Coherencia de Modo Claro / Oscuro**:
-   - Script anti-flicker síncrono en `<head>` (0 ms) con persistencia dual (`localStorage` + cookie `theme=...`).
-   - Botón interactivo `#theme-toggle` en todas las cabeceras perimetrales.
-7. **CSS Perimetral en Memoria (`/seo-card-v7.css`)**:
-   - Servido desde la memoria perimetral del Worker sin peticiones de red adicionales ni latencia de origen.
+   - Script anti-flicker síncrono en `<head>` (0 ms) con persistencia dual (`localStorage` + cookie `theme=...`) y `meta[name="theme-color"]` sincronizado (`#eceff2` claro / `#0d0d0d` oscuro).
+   - Cabeceras perimetrales minimalistas (logotipo + píldora de filtro enlazada con *Pretty URL* limpia hacia la SPA, sin controles SPA superfluos como `#theme-toggle`).
+7. **CSS Perimetral Dividido en Memoria (`/seo-card-<hash>.css` y `/seo-modal-<hash>.css`)**:
+   - Servido desde la memoria perimetral del Worker con hash de contenido, `Cache-Control: immutable` y `X-Content-Type-Options: nosniff`; `seo-modal` se carga exclusivamente en fichas `/titulo/:slug/`.
+8. **Proxies Públicos Cacheados y Enrutamiento Inteligente**:
+   - Proxies `/api/rpc/search_movies_offset`, `/api/rpc/get_{actor,director}_suggestions` y `/api/rest/{people,studios,selections,movies}` con Edge Cache de 6 h (SWR 24 h) para aislar el SDK `@supabase/supabase-js` del tráfico anónimo.
+   - Smart Placement (`[placement] mode = "smart"`) y `[observability]` habilitados en `wrangler.toml`.
 
 ---
 
@@ -150,7 +153,7 @@ curl -I https://videoclub.digital/posters/el-padrino.webp
 
 ## 4. Pruebas de Humo Automatizadas (*Smoke Tests* en CI)
 
-La lógica del worker cuenta con una batería de **41 pruebas de regresión** en [`tests/worker.test.mjs`](../tests/worker.test.mjs) que se ejecutan localmente y en GitHub Actions sin necesidad de desplegar:
+La lógica del worker cuenta con una batería automatizada de pruebas de regresión en [`tests/worker.test.mjs`](../tests/worker.test.mjs) que se ejecutan localmente y en GitHub Actions sin necesidad de desplegar:
 
 ```bash
 # Ejecutar smoke tests del worker:
@@ -164,7 +167,7 @@ Esta suite valida de forma determinista:
 1. **Proxy Inmutable de Imágenes**: Reescritura correcta de `/posters/*` y `/vips/*` hacia Supabase Storage e inyección de `Cache-Control: public, max-age=31536000, immutable`.
 2. **Resiliencia de Storage**: Supresión de cabeceras inmutables si Supabase devuelve `404 Not Found`.
 3. **Negociación para LLMs**: Peticiones con `Accept: text/markdown` en la raíz entregan `/llms.txt` sin secuestrar rutas SPA ni páginas internas.
-4. **Caché Inmutable de Bundles**: Cabecera `immutable` (1 año) en `/assets/*` y `/seo-card-v7.css`.
+4. **Caché Inmutable de Bundles**: Cabecera `immutable` (1 año) y `nosniff` en `/assets/*`, `/seo-card-<hash>.css` y `/seo-modal-<hash>.css`.
 5. **Cabecera Link Alternativa**: Inyección de `Link: </llms.txt>; rel="alternate"` en todas las respuestas HTML.
 6. **Integración con `env.ASSETS`**: Delegación a Static Assets cuando el binding está presente.
 7. **Normalización Trailing Slash**: Redirección `301` en `/titulo/:slug` hacia `/titulo/:slug/`.
@@ -172,11 +175,11 @@ Esta suite valida de forma determinista:
 9. **Contratos Explícitos HTTP en SEO**: `404` ante título inexistente, `502` ante fallo upstream de Supabase y `500` con `no-store` ante excepciones de red.
 10. **Case-Insensitive SEO**: Normalización `301` de slugs en mayúsculas a minúsculas canónicas.
 11. **Formato Canónico de Series**: Representación de episodios con `"x"` (ej. `"5 x"`).
-12. **Composición Visual Perimetral**: Fondo sin desenfoque (`backdrop-filter: none`), enlaces del header accesibles por encima del overlay y banderas enlazando a `/pais/:slug/`.
-13. **Purga Selectiva Perimetral**: Validación de `PURGE_SECRET` e invalidación granular de claves en caché (`POST /internal/purge`).
-14. **Sitemaps Canónicos**: Generación de `/sitemap-index.xml` y `/sitemap.xml`.
+12. **Composición Visual Perimetral y Pretty URLs**: Fondo sin desenfoque (`backdrop-filter: none`), `aria-labelledby` WCAG en modal, enlaces limpios sin `?_p=` (banderas hacia `/:countrySlug/`, directores hacia `/director/:slug/?movie=ID`, píldoras hacia la SPA) y exactamente 1 imagen LCP `loading="eager"`.
+13. **Purga Selectiva Perimetral**: Validación en tiempo constante de `PURGE_SECRET`, límite de 200 slugs por petición e invalidación granular de claves en caché (`POST /internal/purge`).
+14. **Sitemaps Canónicos**: Generación de `/sitemap-index.xml` (dinámico en el Worker) y `/sitemap.xml`.
 15. **Taxonomías Perimetrales**: Respuestas `200 OK` para `/genero/*`, `/pais/*`, `/estudio/*` y `/seleccion/*` con muros de 42 tarjetas.
-16. **CSS Perimetral en Memoria**: Entrega de `/seo-card-v7.css` compilado en memoria sin latencia de origen.
+16. **CSS Perimetral Dividido en Memoria**: Entrega de `/seo-card-<hash>.css` y `/seo-modal-<hash>.css` compilados en memoria sin latencia de origen.
 17. **Fichas VIP en la Raíz**: Respuestas `200 OK` con Schema Person, foto oficial y filmografía destacada.
 18. **Personas VIP con Rol Dual**: Soporte para insignias interactivas `(D)` / `(A)` y alternancia fluida de filmografía.
 19. **Aislamiento SPA**: Rutas reservadas (`/actor/*`, `/director/*`) entregan la SPA sin desvíos indebidos al SEO.
@@ -191,5 +194,5 @@ Esta suite valida de forma determinista:
 ## 5. Filosofía Arquitectónica: Manifiesto VIP vs Fuente Editorial (SSOT)
 
 - **Propósito Exclusivo de `VIP_SLUGS`**: El manifiesto (`cloudflare/seo/vip-manifest.js`) es un índice en memoria (`Set<string>`) concebido únicamente como filtro de enrutamiento para descarte perimetral en tiempo constante $O(1)$. Decide exclusivamente si el Worker debe intentar resolver una ruta raíz (`/:slug/`) como ficha SEO VIP o si debe delegar de inmediato a la SPA sin penalizar con consultas a la base de datos.
-- **Fuente de Verdad Editorial (Supabase)**: Los datos editoriales de la persona (nombre, biografía, foto oficial, fechas de nacimiento/defunción, rol principal y cruzado, lugar de nacimiento y filmografía en cuadrícula) **siempre proceden de Supabase** (`public.people` donde `vip = 1`). El manifiesto no sustituye ni almacena datos de la base de datos.
+- **Fuente de Verdad Editorial (Supabase)**: Los datos editoriales de la persona (nombre, biografía, foto oficial, fechas de nacimiento/defunción, rol principal y cruzado, lugar de nacimiento y filmografía en cuadrícula) **siempre proceden de Supabase** (`public.people` donde `vip <> 0`, ranking `1..N`). El manifiesto no sustituye ni almacena datos de la base de datos.
 - **Restricción de Diseño**: Queda expresamente prohibido incorporar fichas o datos editoriales dentro del manifiesto. Esto garantiza un bundle perimetral ultraligero (< 250 KB) y asegura la frescura inmediata de los contenidos editoriales ante cualquier actualización en la base de datos.

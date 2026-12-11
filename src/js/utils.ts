@@ -54,10 +54,6 @@ export {
 };
 export type { PersonAgeInfo };
 
-// Aliases de retrocompatibilidad
-export const isMovieSeries = isSeriesType;
-export const formatYearRange = formatYear;
-
 // =================================================================
 //          1. PREPARAR DATOS DE PELÍCULAS
 // =================================================================
@@ -438,9 +434,6 @@ declare global {
       yield?(): Promise<void>;
     };
   }
-  interface Document {
-    startViewTransition(updateCallback: () => void): ViewTransition;
-  }
 }
 
 // Pinta las tarjetas "a trocitos" para que la pantalla nunca se congele
@@ -460,28 +453,6 @@ export function runWhenIdle(callback: () => void, fallbackDelayMs = 500): () => 
     const handle = setTimeout(callback, fallbackDelayMs);
     return () => clearTimeout(handle);
   }
-}
-
-export interface ViewTransition {
-  finished: Promise<void>;
-  ready: Promise<void>;
-  updateCallbackDone: Promise<void>;
-  skipTransition(): void;
-}
-
-export function executeViewTransition(updateDomCallback: () => void | Promise<void>): ViewTransition | { finished: Promise<void>; ready: Promise<void>; updateCallbackDone: Promise<void> } {
-  if (!document.startViewTransition || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-    const res = updateDomCallback();
-    const resolved = res instanceof Promise ? res : Promise.resolve();
-    return { finished: resolved, ready: resolved, updateCallbackDone: resolved };
-  }
-  
-  const transition = document.startViewTransition(async () => {
-    await updateDomCallback();
-  });
-  transition.ready.catch(() => {});
-  transition.finished.catch(() => {});
-  return transition;
 }
 
 // Calcula el número total de páginas reales tras absorber los elementos huérfanos de la última página (1 o 2 elementos)

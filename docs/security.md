@@ -103,7 +103,11 @@ La arquitectura de VIDEOCLUB.DIGITAL opera sobre tres fronteras de confianza bie
      - Respuestas de error semántico HTTP (404, 500, 502) en `createErrorResponse`.
      - Navegación y rutas SPA servidas desde `env.ASSETS`.
   2. Persistencia en Edge Cache: Al crearse los objetos `Response` con las cabeceras antes de llamar a `cache.put()`, los aciertos de caché (*Cache HIT*) sirven directamente todas las cabeceras de seguridad con latencia cero.
-  3. Protección MIME: Se añade `X-Content-Type-Options: nosniff` a todos los assets estáticos versionados (`/assets/*`, `/seo-card*.css`).
+  3. Protección MIME e inmutabilidad real: Se añade `X-Content-Type-Options: nosniff` y hash de contenido inmutable (`max-age=31536000, immutable`) a todos los assets estáticos versionados (`/assets/*`, `/seo-card-<hash>.css` y `/seo-modal-<hash>.css`).
+  4. Endurecimiento de endpoints perimetrales:
+     - `POST /internal/purge`: validación en tiempo constante de `PURGE_SECRET` (SHA-256 + XOR de 32 bytes) y tope de `200` slugs por petición (`400 Bad Request`).
+     - `POST /api/rpc/search_movies_offset`: límite de payload de `4 KB` (`413 Payload Too Large`) y *allowlist* estricta de los 19 parámetros válidos para impedir *cache-busting*.
+     - `GET /api/rest/:table`: *allowlist* de solo lectura (`people`, `studios`, `selections`, `movies`), bloqueando tablas privadas (`403`) y escrituras (`405`).
 
 ---
 
@@ -128,6 +132,10 @@ La arquitectura de VIDEOCLUB.DIGITAL opera sobre tres fronteras de confianza bie
     REVOKE EXECUTE ON FUNCTION public.run_data_tests(BOOLEAN) FROM PUBLIC, anon, authenticated;
     GRANT EXECUTE ON FUNCTION public.run_data_tests(BOOLEAN) TO service_role;
     ```
+    *Verificado en producción (`anon_exec = false`, `auth_exec = false`, `service_exec = true`).*
+
+* **Endurecimiento DCL y RLS de Catálogo y Listas Privadas ([`database/script.sql`](../database/script.sql)):**
+  - *Defensa en profundidad:* Se revocan `INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER` a `anon` y `authenticated` sobre las 11 tablas editoriales del catálogo (manteniendo solo `SELECT` + RLS). Sobre `user_movie_entries`, `anon` queda completamente revocado y la política RLS `user_movie_entries_policy` restringe explícitamente `TO authenticated`.
 
 * **Vulnerabilidad 3 — Agotamiento de Recursos por Paginación Profunda (Deep Pagination DoS / CWE-400) en `public.search_movies_offset` ([`database/functions/search_movies_offset.sql`](../database/functions/search_movies_offset.sql)):**
   - *Diagnóstico:* La RPC pública `public.search_movies_offset` acotaba el parámetro `page_limit` entre 1 y 100 (`LEAST(GREATEST(COALESCE(page_limit, 50), 1), 100)`), pero `page_offset` carecía de cota superior (`v_offset := GREATEST(COALESCE(page_offset, 0), 0);`), admitiendo valores hasta `2.147.483.647` (máximo de entero con signo en PostgreSQL). Al ser invocable directamente por el rol público `anon` vía PostgREST, un actor malicioso podía forzar la materialización, ordenación y descarte secuencial de millones de filas en memoria (`work_mem`) y disco, agravado por la ejecución de `count(*)` si se adjuntaba `get_count = true`. Esto creaba un vector severo de denegación de servicio (DoS) por agotamiento de CPU e IOPS.
@@ -202,7 +210,7 @@ Durante la auditoría forense se analizaron varios escenarios que fueron descart
 1. **Exposición de `SUPABASE_ANON_KEY` en el cliente:**
    - *Evaluación:* **Público por diseño**. La clave `anon` de Supabase está diseñada para distribuirse al frontend. La seguridad no depende del secreto de esta clave, sino de las políticas RLS (*Row Level Security*) evaluadas en PostgreSQL en cada consulta.
 2. **Inyección SQL en `search_movies_offset`:**
-   - *Evaluación:* **Descartado**. Todos los parámetros recibidos por la función PL/pgSQL son tratados como variables escalares tipadas o procesados mediante funciones integradas seguras (`unaccent`, `to_tsquery`), sin concatenación de SQL dinámico (`EXECUTE format(...)`).
+   - *Evaluación:* **Descartado (SQL dinámico seguro con parámetros bind)**. Aunque `search_movies_offset` construye dinámicamente la cadena `v_query` y la ejecuta mediante `EXECUTE v_query USING $1..$16`, todas las cláusulas estructurales (`ORDER BY`, filtros de tipo) se seleccionan contra listas blancas cerradas (*whitelists*) y el 100 % de las entradas de usuario se enlazan como parámetros tipados (`$1..$16`), sin interpolar jamás valores de usuario en texto SQL.
 3. **Cross-Site Request Forgery (CSRF):**
    - *Evaluación:* **No aplicable al modelo de API**. Las peticiones cliente utilizan el esquema `Authorization: Bearer <JWT>` gestionado en memoria y `localStorage`, no autenticación automática basada en cookies de sesión implícitas.
 4. **Manipulación de votos/watchlist entre usuarios (IDOR / BOLA):**
