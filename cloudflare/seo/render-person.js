@@ -41,7 +41,6 @@ export function renderVipPersonCard(person, options = {}) {
 
   const slug = person.slug || toSlug(person.name);
   const photoUrl = `${siteOrigin}/vips/${slug}.webp`;
-  const defaultFallbackUrl = `${baseUrl}collection_default.webp`;
   const ageInfo = computePersonAgeInfo(person.birthday, person.deathday);
 
   const countryCode = person.countries?.code || null;
@@ -71,7 +70,7 @@ export function renderVipPersonCard(person, options = {}) {
               fetchpriority="high"
               class="${person.thumbhash_st ? 'lazy-lqip' : 'loaded'}"
               ${person.thumbhash_st ? `style="background-image: url('${escapeHtml(person.thumbhash_st)}'); background-size: cover; background-position: center;" onload="this.classList.add('loaded')"` : ''}
-              onerror="this.src='${escapeHtml(defaultFallbackUrl)}'"
+              onerror="this.onerror=null;this.style.opacity='0.2'"
             />
             <div class="poster-overlay-guard"></div>
 

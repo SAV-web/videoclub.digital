@@ -8,6 +8,7 @@
  */
 
 import { escapeHtml, SPECULATION_RULES } from './seo-types.js';
+import { SEO_CARD_CSS_FILENAME } from './seo-card-css.js';
 
 const EDGE_CSP =
   "default-src 'self'; script-src 'self' 'unsafe-inline'; connect-src 'self' https://wibygecgfczcvaqewleq.supabase.co https://*.supabase.co wss://*.supabase.co; img-src 'self' data: blob: https://wibygecgfczcvaqewleq.supabase.co https://*.supabase.co https://videoclub.digital; style-src 'self' 'unsafe-inline'; font-src 'self' data: https://*.supabase.co; object-src 'none'; base-uri 'self';";
@@ -100,8 +101,8 @@ export function renderSeoHead({
   ${schemas.map((schema) => `<script type="application/ld+json">${safeJsonLd(schema)}</script>`).join('\n  ')}
   <script type="speculationrules">${safeJsonLd(speculationRules)}</script>
 
-  <!-- CSS Unificado (Servido en Edge Memory con design tokens y contrato completo de tarjeta) -->
-  <link rel="stylesheet" href="${baseUrl}seo-card-v7.css" />
+  <!-- CSS Unificado (Servido en Edge Memory con hash de contenido e inmutabilidad real) -->
+  <link rel="stylesheet" href="${baseUrl}${SEO_CARD_CSS_FILENAME}" />
   <link rel="icon" type="image/svg+xml" href="${baseUrl}assets/brand/videoclub-mark.svg" />
   ${extraHeadHtml}
 </head>`;

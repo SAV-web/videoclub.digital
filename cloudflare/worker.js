@@ -17,7 +17,7 @@
 import { renderMovieHtml } from "./seo/render-movie.js";
 import { renderMovieMarkdown, renderPersonMarkdown, renderTaxonomyMarkdown } from "./seo/render-markdown.js";
 import { MOVIE_PROJECTION, SHARED_CONFIG } from "./seo/seo-types.js";
-import { SEO_CARD_CSS } from "./seo/seo-card-css.js";
+import { SEO_CARD_CSS, SEO_CARD_CSS_FILENAME } from "./seo/seo-card-css.js";
 import { resolveTaxonomy } from "./seo/taxonomy-types.js";
 import { renderTaxonomyHtml } from "./seo/render-taxonomy.js";
 import { renderPersonHtml } from "./seo/render-person.js";
@@ -335,13 +335,36 @@ async function prepareSeoCacheLookup({
   supabaseAnonKey,
   missingConfigMessage,
 }) {
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return {
+      response: new Response("Method Not Allowed", {
+        status: 405,
+        headers: {
+          "Allow": "GET, HEAD",
+          "Cache-Control": "no-store",
+          "X-Content-Type-Options": "nosniff",
+        },
+      }),
+    };
+  }
+
   const cache = caches.default;
   const isMarkdownRequest = isMarkdownAcceptHeader(acceptHeader);
   const cacheKeyUrl = new URL(isMarkdownRequest ? mdCachePath : htmlPath, url.origin);
-  const canonicalKey = new Request(cacheKeyUrl.toString(), request);
+  // Clave canónica GET limpia sin cabeceras variables del cliente para evitar fragmentación por Vary: Accept
+  const canonicalKey = new Request(cacheKeyUrl.toString(), { method: "GET" });
 
   const cached = await cache.match(canonicalKey);
   if (cached) {
+    if (request.method === "HEAD") {
+      return {
+        response: new Response(null, {
+          status: cached.status,
+          statusText: cached.statusText,
+          headers: cached.headers,
+        }),
+      };
+    }
     return { response: cached };
   }
 
@@ -571,7 +594,7 @@ async function handleStaticAsset(request, url, env) {
   const response = await assetFetcher.fetch(request);
   const headers = new Headers(response.headers);
 
-  if (url.pathname.startsWith("/assets/") || url.pathname.startsWith("/seo-card")) {
+  if (url.pathname.startsWith("/assets/")) {
     headers.set("Cache-Control", "public, max-age=31536000, immutable");
     headers.set("X-Content-Type-Options", "nosniff");
   } else if (url.pathname === "/llms.txt" || url.pathname === "/llms-full.txt") {
@@ -612,11 +635,15 @@ export default {
       return handleInternalPurge(request, url, envCfg.purgeSecret);
     }
     if (url.pathname.startsWith("/seo-card") && url.pathname.endsWith(".css")) {
+      const isCurrentHashedCss = url.pathname === `/${SEO_CARD_CSS_FILENAME}`;
       return new Response(SEO_CARD_CSS, {
         status: 200,
         headers: {
           "Content-Type": "text/css; charset=utf-8",
-          "Cache-Control": "public, max-age=31536000, immutable",
+          "Cache-Control": isCurrentHashedCss
+            ? "public, max-age=31536000, immutable"
+            : "public, max-age=3600, must-revalidate",
+          "X-Content-Type-Options": "nosniff",
           "Access-Control-Allow-Origin": "*"
         }
       });
@@ -736,8 +763,19 @@ function createErrorResponse(status, message, siteOrigin = "https://videoclub.di
  * Función auxiliar para servir y cachear imágenes en Cloudflare Edge (TTL: 1 año)
  */
 async function fetchAndCacheImage(originUrl, request, ctx) {
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return new Response("Method Not Allowed", {
+      status: 405,
+      headers: {
+        "Allow": "GET, HEAD",
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+      },
+    });
+  }
+
   const cache = caches.default;
-  const cacheKey = new Request(request.url, request);
+  const cacheKey = new Request(request.url, { method: "GET" });
 
   let response = await cache.match(cacheKey);
   if (response) {

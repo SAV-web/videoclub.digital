@@ -77,8 +77,8 @@ async function generateSitemap() {
 
   console.log(`[sitemap] Se recuperaron ${slugs.length} títulos indexables válidos.`);
 
-  // 2. Personas VIP (vip = 1 como única condición, sin condición de biografía)
-  const vipSlugs = [];
+  // 2. Personas VIP (vip <> 0, alineado con generate-vip-manifest.mjs y cloudflare/worker.js)
+  const vipSlugSet = new Set();
   let pFrom = 0;
 
   while (true) {
@@ -87,7 +87,7 @@ async function generateSitemap() {
         supabase
           .from("people")
           .select("slug")
-          .eq("vip", 1)
+          .neq("vip", 0)
           .not("slug", "is", null)
           .neq("slug", "")
           .range(pFrom, pFrom + PAGE_SIZE - 1)
@@ -98,8 +98,8 @@ async function generateSitemap() {
     if (!pData || pData.length === 0) break;
 
     for (const row of pData) {
-      if (row.slug && !vipSlugs.includes(row.slug)) {
-        vipSlugs.push(row.slug);
+      if (row.slug) {
+        vipSlugSet.add(row.slug);
       }
     }
 
@@ -107,8 +107,13 @@ async function generateSitemap() {
     pFrom += PAGE_SIZE;
   }
 
-  if (vipSlugs.length === 0) {
-    throw new Error("[sitemap] No se recuperó ninguna persona VIP indexable de Supabase. Abortando generación de sitemap.");
+  const vipSlugs = Array.from(vipSlugSet);
+  const MIN_EXPECTED_VIP_SLUGS = 100;
+
+  if (vipSlugs.length < MIN_EXPECTED_VIP_SLUGS) {
+    throw new Error(
+      `[sitemap] Recuento anómalo de personas VIP (${vipSlugs.length} < ${MIN_EXPECTED_VIP_SLUGS}). Abortando generación de sitemap para evitar pérdida SEO.`
+    );
   }
 
   console.log(`[sitemap] Se recuperaron ${vipSlugs.length} personas VIP indexables.`);

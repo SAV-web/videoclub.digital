@@ -1,4 +1,5 @@
-import fs from "fs";
+import fs from "node:fs";
+import crypto from "node:crypto";
 import { transformSync } from "esbuild";
 
 const files = [
@@ -23,11 +24,19 @@ for (const f of files) {
 }
 
 const { code: minified } = transformSync(combined, { loader: "css", minify: true });
+const cssHash = crypto.createHash("sha256").update(minified).digest("hex").slice(0, 8);
+const cssFilename = `seo-card-${cssHash}.css`;
 
-// Escribir directamente el CSS minificado en public/seo-card-v7.css y módulo Edge
-fs.writeFileSync("public/seo-card-v7.css", minified);
-const jsContent = `// Generado automáticamente a partir de public/seo-card-v7.css (minificado)\nexport const SEO_CARD_CSS = ${JSON.stringify(minified)};\n`;
+// El Worker sirve SEO_CARD_CSS directamente desde memoria Edge; eliminamos la copia estática duplicada en public/
+if (fs.existsSync("public/seo-card-v7.css")) {
+  fs.unlinkSync("public/seo-card-v7.css");
+}
+
+const jsContent =
+  `// Generado automáticamente por scripts/build-seo-css.mjs (CSS minificado en memoria Edge)\n` +
+  `export const SEO_CARD_CSS_FILENAME = ${JSON.stringify(cssFilename)};\n` +
+  `export const SEO_CARD_CSS = ${JSON.stringify(minified)};\n`;
 fs.writeFileSync("cloudflare/seo/seo-card-css.js", jsContent);
 
-console.log("Successfully generated public/seo-card-v7.css (minified) and cloudflare/seo/seo-card-css.js");
+console.log(`Successfully generated cloudflare/seo/seo-card-css.js (${cssFilename})`);
 console.log("Original combined size:", combined.length, "Final minified size:", minified.length);

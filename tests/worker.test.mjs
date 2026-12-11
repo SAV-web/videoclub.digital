@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, test } from "node:test";
 import { startViteSsrServer } from "./helpers/vite-ssr.mjs";
 let VIP_SLUGS;
+let SEO_CARD_CSS_FILENAME;
 
 const SUPABASE_STORAGE_URL = "https://wibygecgfczcvaqewleq.supabase.co/storage/v1/object/public";
 
@@ -25,12 +26,14 @@ describe("cloudflare/worker.js (Edge Optimizer & Proxy Smoke Tests)", () => {
     viteEnv = await startViteSsrServer([
       "/cloudflare/worker.js",
       "/cloudflare/seo/seo-types.js",
-      "/cloudflare/seo/vip-manifest.js"
+      "/cloudflare/seo/vip-manifest.js",
+      "/cloudflare/seo/seo-card-css.js"
     ]);
     const workerModule = viteEnv.modules[0];
     const rawWorker = workerModule.default || workerModule;
     seoTypesModule = viteEnv.modules[1];
     VIP_SLUGS = viteEnv.modules[2].VIP_SLUGS;
+    SEO_CARD_CSS_FILENAME = viteEnv.modules[3].SEO_CARD_CSS_FILENAME;
 
     const originalWorkerFetch = rawWorker.fetch.bind(rawWorker);
     worker = {
@@ -484,16 +487,25 @@ describe("cloudflare/worker.js (Edge Optimizer & Proxy Smoke Tests)", () => {
     assert.ok(response.headers.get("Content-Type")?.includes("text/html"));
   });
 
-  test("Assets con hash (/assets/*) y /seo-card.css reciben directiva Cache-Control inmutable (1 año)", async () => {
+  test("Assets con hash (/assets/*) y CSS SEO con hash reciben directiva Cache-Control inmutable (1 año) y nosniff", async () => {
     const reqAsset = new Request("https://videoclub.digital/assets/index-BwCqPT0a.css");
     const resAsset = await worker.fetch(reqAsset, {}, defaultCtx);
     assert.equal(resAsset.status, 200);
     assert.equal(resAsset.headers.get("Cache-Control"), "public, max-age=31536000, immutable");
+    assert.equal(resAsset.headers.get("X-Content-Type-Options"), "nosniff");
 
-    const reqCss = new Request("https://videoclub.digital/seo-card.css");
-    const resCss = await worker.fetch(reqCss, {}, defaultCtx);
-    assert.equal(resCss.status, 200);
-    assert.equal(resCss.headers.get("Cache-Control"), "public, max-age=31536000, immutable");
+    const reqHashedCss = new Request(`https://videoclub.digital/${SEO_CARD_CSS_FILENAME}`);
+    const resHashedCss = await worker.fetch(reqHashedCss, {}, defaultCtx);
+    assert.equal(resHashedCss.status, 200);
+    assert.equal(resHashedCss.headers.get("Cache-Control"), "public, max-age=31536000, immutable");
+    assert.equal(resHashedCss.headers.get("X-Content-Type-Options"), "nosniff");
+
+    // Fallback de transición para nombres antiguos sin hash: responde 200 OK sin inmutabilidad de 1 año
+    const reqLegacyCss = new Request("https://videoclub.digital/seo-card-v7.css");
+    const resLegacyCss = await worker.fetch(reqLegacyCss, {}, defaultCtx);
+    assert.equal(resLegacyCss.status, 200);
+    assert.equal(resLegacyCss.headers.get("Cache-Control"), "public, max-age=3600, must-revalidate");
+    assert.equal(resLegacyCss.headers.get("X-Content-Type-Options"), "nosniff");
   });
 
   test("Páginas HTML inyectan cabecera Link rel='alternate' y must-revalidate", async () => {
@@ -827,7 +839,7 @@ describe("cloudflare/worker.js (Edge Optimizer & Proxy Smoke Tests)", () => {
     assert.ok(html.includes("Aviso legal"), "El footer debe contener los avisos legales");
     assert.ok(html.includes("actors-expand-btn"), "Debe incluir el botón + de reparto");
     assert.ok(html.includes("actors-scrollable-content"), "Debe incluir el overlay deslizable de reparto");
-    assert.ok(html.includes("seo-card-v7.css"), "Debe enlazar con seo-card-v7.css");
+    assert.ok(html.includes(SEO_CARD_CSS_FILENAME), `Debe enlazar con el CSS SEO versionado (${SEO_CARD_CSS_FILENAME})`);
     assert.ok(html.includes('class="star-rating-container has-average-rating is-interactive"'), "Las estrellas deben ser un elemento interactivo");
     assert.ok(html.includes('?movie='), "Las estrellas o watchlist deben enlazar al modal de la película (?movie=)");
     assert.ok(html.includes('data-year-value='), "El año debe contener data-year-value");
@@ -889,11 +901,12 @@ describe("cloudflare/worker.js (Edge Optimizer & Proxy Smoke Tests)", () => {
     assert.equal(resEmpty.status, 404);
   });
 
-  test("Estilos: /seo-card-v7.css se sirve desde Edge Memory con componentes oficiales de la SPA", async () => {
-    const req = new Request("https://videoclub.digital/seo-card-v7.css");
+  test("Estilos: CSS SEO versionado con hash se sirve desde Edge Memory con componentes oficiales de la SPA", async () => {
+    const req = new Request(`https://videoclub.digital/${SEO_CARD_CSS_FILENAME}`);
     const res = await worker.fetch(req, {}, defaultCtx);
     assert.equal(res.status, 200);
     assert.equal(res.headers.get("Content-Type"), "text/css; charset=utf-8");
+    assert.equal(res.headers.get("X-Content-Type-Options"), "nosniff");
     assert.ok(res.headers.get("Cache-Control").includes("immutable"));
     const css = await res.text();
     assert.ok(css.includes(".movie-card"), "Debe contener estilos de tarjeta oficial .movie-card");
@@ -903,6 +916,35 @@ describe("cloudflare/worker.js (Edge Optimizer & Proxy Smoke Tests)", () => {
     assert.ok(css.includes(".bio-headline"), "Debe contener estilos de titular biográfico .bio-headline");
     assert.ok(css.includes("25!important"), "Debe contener z-index elevado para botones expand");
     assert.ok(css.includes("margin-left:auto"), "Debe contener alineación derecha para año y bandera");
+  });
+
+  test("Rutas SEO SSR: métodos no-GET/HEAD devuelven 405 y HEAD reutiliza clave GET limpia sin body", async () => {
+    const postReq = new Request("https://videoclub.digital/titulo/cadena-perpetua-1994/", { method: "POST" });
+    const postRes = await worker.fetch(postReq, {}, defaultCtx);
+    assert.equal(postRes.status, 405);
+    assert.equal(postRes.headers.get("Allow"), "GET, HEAD");
+    assert.equal(postRes.headers.get("Cache-Control"), "no-store");
+
+    const postImgReq = new Request("https://videoclub.digital/posters/el-padrino.webp", { method: "POST" });
+    const postImgRes = await worker.fetch(postImgReq, {}, defaultCtx);
+    assert.equal(postImgRes.status, 405);
+
+    // Calentar caché con GET y verificar que HEAD devuelve 200 con body vacío desde caché sin consultar Supabase de nuevo
+    const getReq = new Request("https://videoclub.digital/titulo/cadena-perpetua-1994/", {
+      headers: { Accept: "text/html,application/xhtml+xml" }
+    });
+    const getRes = await worker.fetch(getReq, {}, defaultCtx);
+    assert.equal(getRes.status, 200);
+    const fetchesAfterGet = fetchCalls.length;
+
+    const headReq = new Request("https://videoclub.digital/titulo/cadena-perpetua-1994/", {
+      method: "HEAD",
+      headers: { Accept: "*/*" }
+    });
+    const headRes = await worker.fetch(headReq, {}, defaultCtx);
+    assert.equal(headRes.status, 200);
+    assert.equal(await headRes.text(), "");
+    assert.equal(fetchCalls.length, fetchesAfterGet, "HEAD debe resolver desde caché compartida sin nuevo fetch a Supabase");
   });
 
   test("Personas VIP en Raíz: /christopher-nolan/ responde 200 OK con Schema Person, foto y filmografía", async () => {
@@ -1074,7 +1116,7 @@ describe("cloudflare/worker.js (Edge Optimizer & Proxy Smoke Tests)", () => {
     assert.ok(html.includes('var isInteractive = e.target.closest("a[href], button, [role=\'button\'], [data-action]")'), "Debe discriminar clics en enlaces de los clics en fondo neutro");
 
     // 3. Estilos en la hoja CSS minificada de Edge
-    const cssReq = new Request("https://videoclub.digital/seo-card-v7.css");
+    const cssReq = new Request(`https://videoclub.digital/${SEO_CARD_CSS_FILENAME}`);
     const cssRes = await worker.fetch(cssReq, {}, defaultCtx);
     const css = await cssRes.text();
     assert.ok(css.includes(".expand-content-btn"), "El CSS debe estilizar el botón circular de expansión");

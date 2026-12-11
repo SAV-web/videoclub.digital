@@ -202,6 +202,10 @@ La modal de detalle cinemático (`src/js/components/modal/`) implementa una expe
 6. **Cruce VIP en Ficha Técnica (`+`) y Controles Táctiles en Móvil:**
    - **Escritorio:** Los enlaces de director y reparto en vista rápida muestran su botón flotante `+` al pasar el cursor y desplazan inline la coma adyacente (`left: 15px`) pegada al `+`, impidiendo tanto mover al siguiente actor como generar comas huérfanas al inicio de línea (`.modal-person-tail`).
    - **Móvil / Táctil (`hover: none` y `pointer: coarse`):** Para evitar saturación de botones junto a todo el reparto, los `+` individuales de los actores permanecen colapsados por defecto; cuando existe al menos un actor VIP combinable, se inserta un único control `+` entre `"Reparto."` y el primer actor (`.modal-cast-combine-toggle`) que alterna a `-` y despliega los `+` del reparto bajo demanda. Además, los `+` visibles en táctil (director y reparto expandido) reservan `padding-right: 21px` dentro del propio enlace (`.modal-person-item:has(.modal-person-combine-btn) > a`) y se anclan en `position: absolute` sobre `.modal-person-anchor` (`\2060` en `::before`), permitiendo partir nombres largos entre palabras sin dejar nunca un `+` huérfano al inicio de línea.
+7. **Transición Hero FLIP mediante WAAPI y Aislamiento CSS (`modal.ts` / `modal.css`):**
+   - `openModal` y `closeModal` (`src/js/components/modal.ts`) animan la modal mediante **Web Animations API** (`modal.animate(...)`) actuando exclusivamente sobre propiedades compuestas independientes (`translate`, `scale`, `opacity`) y respetando `prefers-reduced-motion`.
+   - **Restricción estricta en `src/css/components/modal.css`:** `.quick-view-modal` reserva `transform` únicamente para el posicionamiento/centrado (`translate(-50%, -50%)` en escritorio/apaisado y `translate(-50%, 0)` en móvil vertical) y **no debe añadir propiedades `transition` CSS** sobre `transform`, `opacity` ni `visibility` que colisionen con WAAPI.
+   - **Higiene de Reapertura y Cero *Forced Reflow*:** `openModal` reinicia `content.scrollTop = 0` antes de mutar clases o poblar el DOM; si se reabre durante un cierre en curso (`isClosingModalInProgress`), cancela `activeModalAnimation`, invalida RAFs/listeners mediante `modalLifecycleGen` y limpia las propiedades inline (`transform`, `translate`, `scale`, `opacity`).
 
 ---
 
@@ -227,6 +231,13 @@ La modal de detalle cinemático (`src/js/components/modal/`) implementa una expe
 6. **Navegación Fluida (*In-Flight Stale Grid*) y BFCache Intra-SPA (`gridViewCache`):**
    - Al navegar con contenido ya visible (`hasExistingContent`), se conserva temporalmente el grid previo con `.is-fetching` y `aria-busy="true"` hasta sustituirlo en una única operación, reservando los esqueletos para carga en frío o latencias de red.
    - En retroceso/avance (`popstate`), `renderEngine.ts` mantiene un caché LRU de hasta 8 vistas (`gridViewCache`, TTL 15 min) con los nodos DOM reales (`captureGridNodes`/`restoreGridNodes`), evitando reconstruir tarjetas ni re-decodificar pósters ya cargados.
-7. **Camino Crítico LCP, Preloads Higiénicos y Aislamiento DOM:**
+7. **Camino Crítico LCP, *Resource Hints* y Aislamiento DOM:**
    - Solo la primera carátula visible (VIP #0 o primera película) usa `fetchpriority="high"` y `loading="eager"`, reutilizando un único `<link data-lcp-preload="true">` en `<head>` sin acumulaciones.
-   - Separación estricta entre lecturas geométricas (`getBoundingClientRect`, `scrollY`) y escrituras en lote para evitar *Layout Thrashing*.
+   - `index.html` emplea `dns-prefetch` (no `preconnect`) para el dominio de Supabase, evitando abrir conexiones TLS ociosas en arranque cuando el catálogo inicial se sirve vía proxy Edge `/api/rpc/*`.
+   - Separación estricta entre lecturas geométricas (`getBoundingClientRect`, `scrollY`, caché `preMutationScrollY` en `renderEngine.ts`) y escrituras en lote para evitar *Layout Thrashing* (*Forced Reflow*), junto con saneamiento en una sola pasada en `shapeRawMovieRow` (`api.ts`) sin clonados ni operadores `delete` redundantes.
+8. **Aislamiento CSS de Tarjetas, *Lazy Flip* y Bloqueo de Hover en Scroll:**
+   - `.movie-card:not(.is-quick-view)` en `src/css/components/card.css` declara `contain: layout style`, `content-visibility: auto` y `contain-intrinsic-size` (`auto 160px 304px` en exploración y `auto 105px 158px` en Modo Muro) para omitir diseño y pintado fuera de *viewport*.
+   - La cara trasera de exploración reside en `<template id="movie-card-back-template">` (`index.html`) y se hidrata bajo demanda (`ensureCardBackHydrated` en `cardElement.ts`) en lugar de duplicarse en las 42 tarjetas iniciales.
+   - Durante el desplazamiento activo, `src/js/scrollWatcher.ts` añade `body.is-scrolling` (retirado tras `120 ms` de reposo) para anular `transform` y `outline` de `:hover` en puntero fino (`card.css`).
+9. **Prefetch Predictivo por Scroll e Intención de Navegación:**
+   - `scrollWatcher.ts` guarda la posición de scroll tras `200 ms` de inactividad y lanza `prefetchNextPage` (`ui.ts`) si `scrollPos / docHeight > 0.7`; `main.ts` anticipa igualmente la página siguiente mediante `pointerenter`/`focusin` sobre `#header-next-btn` o los enlaces de paginación. En escritorio (`pointer: fine`), la página `+2` se pre-carga en segundo plano con retardo (`1500 ms`) dentro de `runWhenIdle`.

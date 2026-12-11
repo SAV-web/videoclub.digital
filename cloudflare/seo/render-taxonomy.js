@@ -278,7 +278,7 @@ export function renderTaxonomyHtml(taxInfo, items, options = {}) {
   const topMovie = items && items.length > 0 ? items[0] : null;
   const ogImageUrl = topMovie && topMovie.slug 
     ? `${siteOrigin}${getPosterUrl(topMovie)}` 
-    : `${storageUrl}/assets/og-default.jpg`;
+    : `${siteOrigin}/og-image.png`;
 
   // 1. Schema.org CollectionPage + ItemList
   const collectionSchema = {
