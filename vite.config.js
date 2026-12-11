@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -78,45 +78,55 @@ function syncPublicSpritesPlugin() {
   };
 }
 
-export default defineConfig({
-  plugins: [inlineSvgSpritesPlugin(), syncPublicSpritesPlugin(), swVersionPlugin()],
-  // Ignorar dist en el watcher de Vite para evitar fugas de memoria
-  server: {
-    proxy: {
-      '/posters': {
-        target: 'https://wibygecgfczcvaqewleq.supabase.co/storage/v1/object/public',
-        changeOrigin: true,
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, process.cwd(), '');
+  const supabaseOrigin = (env.VITE_SUPABASE_URL || 'https://wibygecgfczcvaqewleq.supabase.co').replace(/\/+$/, '');
+
+  return {
+    plugins: [inlineSvgSpritesPlugin(), syncPublicSpritesPlugin(), swVersionPlugin()],
+    // Ignorar dist en el watcher de Vite para evitar fugas de memoria
+    server: {
+      proxy: {
+        '/posters': {
+          target: `${supabaseOrigin}/storage/v1/object/public`,
+          changeOrigin: true,
+        },
+        '/vips': {
+          target: `${supabaseOrigin}/storage/v1/object/public`,
+          changeOrigin: true,
+        },
+        '/api/rpc': {
+          target: `${supabaseOrigin}/rest/v1/rpc`,
+          changeOrigin: true,
+          rewrite: (p) => p.replace(/^\/api\/rpc/, ''),
+        },
+        '/api/rest': {
+          target: `${supabaseOrigin}/rest/v1`,
+          changeOrigin: true,
+          rewrite: (p) => p.replace(/^\/api\/rest/, ''),
+        },
       },
-      '/vips': {
-        target: 'https://wibygecgfczcvaqewleq.supabase.co/storage/v1/object/public',
-        changeOrigin: true,
-      },
-      '/api/rpc': {
-        target: 'https://wibygecgfczcvaqewleq.supabase.co/rest/v1/rpc',
-        changeOrigin: true,
-        rewrite: (path) => path.replace(/^\/api\/rpc/, ''),
-      },
+      watch: {
+        ignored: ['**/dist/**']
+      }
     },
-    watch: {
-      ignored: ['**/dist/**']
-    }
-  },
-  // Base absoluta en la raíz del dominio para que las rutas anidadas (/genero/:slug/, etc.) resuelvan assets correctamente
-  base: '/',
-  
-  build: {
-    target: 'es2022', // Asume navegadores modernos, reduciendo código basura (polyfills)
-    minify: 'esbuild', // Esbuild es extremadamente rápido y eficiente
-    cssMinify: true, // Asegura que el CSS resultante se comprima al máximo
+    // Base absoluta en la raíz del dominio para que las rutas anidadas (/genero/:slug/, etc.) resuelvan assets correctamente
+    base: '/',
     
-    rollupOptions: {
-      output: {
-        // Separar librerías pesadas en sus propios archivos (Mejora la caché del navegador)
-        manualChunks: {
-          vendor: ['lru-cache'],
-          'supabase-vendor': ['@supabase/supabase-js']
+    build: {
+      target: 'es2022', // Asume navegadores modernos, reduciendo código basura (polyfills)
+      minify: 'esbuild', // Esbuild es extremadamente rápido y eficiente
+      cssMinify: true, // Asegura que el CSS resultante se comprima al máximo
+      
+      rollupOptions: {
+        output: {
+          // Separar librerías pesadas en sus propios archivos (Mejora la caché del navegador)
+          manualChunks: {
+            vendor: ['lru-cache'],
+            'supabase-vendor': ['@supabase/supabase-js']
+          }
         }
       }
     }
-  }
+  };
 });

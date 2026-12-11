@@ -325,6 +325,187 @@ async function handleRpcCatalogProxy(request, url, { supabaseUrl, supabaseAnonKe
   return new Response(upstream.body, { status: upstream.status, headers: errHeaders });
 }
 
+const PUBLIC_SUGGESTION_RPCS = new Set([
+  "get_actor_suggestions",
+  "get_director_suggestions",
+]);
+
+const PUBLIC_REST_TABLES = new Set([
+  "people",
+  "studios",
+  "selections",
+  "movies",
+]);
+
+async function handlePublicSuggestionRpcProxy(request, url, rpcName, { supabaseUrl, supabaseAnonKey }, ctx) {
+  if (request.method === "OPTIONS") {
+    return new Response(null, {
+      status: 204,
+      headers: {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, apikey",
+        "Access-Control-Max-Age": "86400"
+      }
+    });
+  }
+
+  if (request.method !== "POST") {
+    return new Response(JSON.stringify({ error: "Method not allowed" }), {
+      status: 405,
+      headers: { "Content-Type": "application/json", "Allow": "POST, OPTIONS", "Access-Control-Allow-Origin": "*" }
+    });
+  }
+
+  if (!supabaseUrl || !supabaseAnonKey) {
+    return new Response(JSON.stringify({ error: "Missing Supabase configuration in worker environment" }), {
+      status: 500,
+      headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" }
+    });
+  }
+
+  const bodyText = await request.text();
+  if (bodyText.length > 512) {
+    return new Response("[]", {
+      status: 200,
+      headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*" }
+    });
+  }
+
+  let parsed = {};
+  try {
+    parsed = bodyText ? JSON.parse(bodyText) : {};
+  } catch (_) {}
+
+  const rawTerm = typeof parsed?.search_term === "string" ? parsed.search_term.trim() : "";
+  if (rawTerm.length < 2 || rawTerm.length > 80) {
+    return new Response("[]", {
+      status: 200,
+      headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=300", "Access-Control-Allow-Origin": "*" }
+    });
+  }
+
+  const normalizedTerm = rawTerm.toLowerCase();
+  const cache = caches.default;
+  const cacheKeyUrl = new URL(`/_edge_cache/rpc/${rpcName}`, url.origin);
+  cacheKeyUrl.searchParams.set("q", normalizedTerm);
+  const cacheKey = new Request(cacheKeyUrl.toString(), { method: "GET" });
+
+  const cached = await cache.match(cacheKey);
+  if (cached) {
+    const hitHeaders = new Headers(cached.headers);
+    hitHeaders.set("X-Edge-Cache", "HIT");
+    hitHeaders.set("Access-Control-Allow-Origin", "*");
+    return new Response(cached.body, { status: cached.status, statusText: cached.statusText, headers: hitHeaders });
+  }
+
+  const upstream = await fetch(`${supabaseUrl}/rest/v1/rpc/${rpcName}`, {
+    method: "POST",
+    headers: createSupabaseHeaders(supabaseAnonKey, true),
+    body: JSON.stringify({ search_term: rawTerm })
+  });
+
+  if (upstream.ok) {
+    const upstreamBody = await upstream.text();
+    const responseToClient = new Response(upstreamBody, {
+      status: 200,
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "public, max-age=300, s-maxage=21600, stale-while-revalidate=86400",
+        "X-Edge-Cache": "MISS",
+        "X-Content-Type-Options": "nosniff",
+        "Access-Control-Allow-Origin": "*"
+      }
+    });
+    ctx?.waitUntil?.(cache.put(cacheKey, responseToClient.clone()));
+    return responseToClient;
+  }
+
+  const errHeaders = new Headers(upstream.headers);
+  errHeaders.set("Access-Control-Allow-Origin", "*");
+  errHeaders.set("Cache-Control", "no-store, no-cache");
+  return new Response(upstream.body, { status: upstream.status, headers: errHeaders });
+}
+
+async function handlePublicRestProxy(request, url, table, { supabaseUrl, supabaseAnonKey }, ctx) {
+  if (request.method === "OPTIONS") {
+    return new Response(null, {
+      status: 204,
+      headers: {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, OPTIONS",
+        "Access-Control-Allow-Headers": "Accept, apikey",
+        "Access-Control-Max-Age": "86400"
+      }
+    });
+  }
+
+  if (request.method !== "GET") {
+    return new Response(JSON.stringify({ error: "Method not allowed" }), {
+      status: 405,
+      headers: { "Content-Type": "application/json", "Allow": "GET, OPTIONS", "Access-Control-Allow-Origin": "*" }
+    });
+  }
+
+  if (!PUBLIC_REST_TABLES.has(table)) {
+    return new Response(JSON.stringify({ error: "Forbidden resource" }), {
+      status: 403,
+      headers: { "Content-Type": "application/json", "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*" }
+    });
+  }
+
+  if (!supabaseUrl || !supabaseAnonKey) {
+    return new Response(JSON.stringify({ error: "Missing Supabase configuration in worker environment" }), {
+      status: 500,
+      headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" }
+    });
+  }
+
+  const sortedParams = new URLSearchParams(url.searchParams);
+  sortedParams.sort();
+  const queryStr = sortedParams.toString();
+
+  const cache = caches.default;
+  const cacheKeyUrl = new URL(`/_edge_cache/rest/${table}`, url.origin);
+  if (queryStr) cacheKeyUrl.search = `?${queryStr}`;
+  const cacheKey = new Request(cacheKeyUrl.toString(), { method: "GET" });
+
+  const cached = await cache.match(cacheKey);
+  if (cached) {
+    const hitHeaders = new Headers(cached.headers);
+    hitHeaders.set("X-Edge-Cache", "HIT");
+    hitHeaders.set("Access-Control-Allow-Origin", "*");
+    return new Response(cached.body, { status: cached.status, statusText: cached.statusText, headers: hitHeaders });
+  }
+
+  const upstreamUrl = `${supabaseUrl}/rest/v1/${table}${queryStr ? `?${queryStr}` : ""}`;
+  const upstream = await fetch(upstreamUrl, {
+    method: "GET",
+    headers: createSupabaseHeaders(supabaseAnonKey, false)
+  });
+
+  if (upstream.ok) {
+    const upstreamBody = await upstream.text();
+    const responseToClient = new Response(upstreamBody, {
+      status: 200,
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "public, max-age=300, s-maxage=21600, stale-while-revalidate=86400",
+        "X-Edge-Cache": "MISS",
+        "X-Content-Type-Options": "nosniff",
+        "Access-Control-Allow-Origin": "*"
+      }
+    });
+    ctx?.waitUntil?.(cache.put(cacheKey, responseToClient.clone()));
+    return responseToClient;
+  }
+
+  const errHeaders = new Headers(upstream.headers);
+  errHeaders.set("Access-Control-Allow-Origin", "*");
+  errHeaders.set("Cache-Control", "no-store, no-cache");
+  return new Response(upstream.body, { status: upstream.status, headers: errHeaders });
+}
+
 async function prepareSeoCacheLookup({
   request,
   url,
@@ -659,9 +840,19 @@ export default {
       });
     }
 
-    // 2. Proxy RPC con Edge Cache
+    // 2. Proxy RPC y REST público de solo lectura con Edge Cache
     if (url.pathname === "/api/rpc/search_movies_offset") {
       return handleRpcCatalogProxy(request, url, envCfg, ctx);
+    }
+    if (url.pathname.startsWith("/api/rpc/")) {
+      const rpcName = url.pathname.slice("/api/rpc/".length);
+      if (PUBLIC_SUGGESTION_RPCS.has(rpcName)) {
+        return handlePublicSuggestionRpcProxy(request, url, rpcName, envCfg, ctx);
+      }
+    }
+    if (url.pathname.startsWith("/api/rest/")) {
+      const table = url.pathname.slice("/api/rest/".length);
+      return handlePublicRestProxy(request, url, table, envCfg, ctx);
     }
 
     // 3. Normalización canónica 301 para rutas SEO prefijadas

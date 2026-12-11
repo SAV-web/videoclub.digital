@@ -376,6 +376,22 @@ describe("cloudflare/worker.js (Edge Optimizer & Proxy Smoke Tests)", () => {
         });
       }
 
+      // 1.F Simulación de RPCs públicas de sugerencias (/rest/v1/rpc/get_*_suggestions)
+      if (urlStr.includes("/rest/v1/rpc/get_actor_suggestions") || urlStr.includes("/rest/v1/rpc/get_director_suggestions")) {
+        return new Response(JSON.stringify([{ suggestion: "Christopher Nolan" }]), {
+          status: 200,
+          headers: { "Content-Type": "application/json" }
+        });
+      }
+
+      // 1.G Simulación de Supabase REST API: studios / selections
+      if (urlStr.includes("/rest/v1/studios") || urlStr.includes("/rest/v1/selections")) {
+        return new Response(JSON.stringify([{ code: "a24", thumbhash_st: "data:image/webp;base64,sample" }]), {
+          status: 200,
+          headers: { "Content-Type": "application/json" }
+        });
+      }
+
       // 2. Simulación de Supabase Storage: Pósters
       if (urlStr.startsWith(`${SUPABASE_STORAGE_URL}/posters/`)) {
         if (urlStr.includes("not-found")) {
@@ -1518,6 +1534,69 @@ describe("cloudflare/worker.js (Edge Optimizer & Proxy Smoke Tests)", () => {
     const countryText = await countryRes.text();
     assert.match(countryText, /# Cine de España/);
     assert.match(countryText, /Categoría:\*\* País/);
+  });
+
+  test("Proxy Público /api/rpc/get_director_suggestions: cachea MISS -> HIT y descarta entradas cortas o >80 chars sin ir a Supabase", async () => {
+    const beforeCalls = fetchCalls.length;
+    const shortRes = await worker.fetch(
+      new Request("https://videoclub.digital/api/rpc/get_director_suggestions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ search_term: "a" })
+      }),
+      {},
+      defaultCtx
+    );
+    assert.equal(shortRes.status, 200);
+    assert.deepEqual(await shortRes.json(), []);
+    assert.equal(fetchCalls.length, beforeCalls, "Términos <2 chars deben cortocircuitarse en el Edge sin consultar Supabase");
+
+    const req1 = new Request("https://videoclub.digital/api/rpc/get_director_suggestions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ search_term: "Nolan" })
+    });
+    const res1 = await worker.fetch(req1, {}, defaultCtx);
+    assert.equal(res1.status, 200);
+    assert.equal(res1.headers.get("X-Edge-Cache"), "MISS");
+    assert.equal(res1.headers.get("X-Content-Type-Options"), "nosniff");
+    assert.deepEqual(await res1.json(), [{ suggestion: "Christopher Nolan" }]);
+    const afterMissCalls = fetchCalls.length;
+
+    const req2 = new Request("https://videoclub.digital/api/rpc/get_director_suggestions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ search_term: " nolan " })
+    });
+    const res2 = await worker.fetch(req2, {}, defaultCtx);
+    assert.equal(res2.status, 200);
+    assert.equal(res2.headers.get("X-Edge-Cache"), "HIT");
+    assert.equal(fetchCalls.length, afterMissCalls, "Cache HIT debe evitar nueva consulta a Supabase");
+
+    const getRes = await worker.fetch(new Request("https://videoclub.digital/api/rpc/get_director_suggestions"), {}, defaultCtx);
+    assert.equal(getRes.status, 405);
+  });
+
+  test("Proxy Público /api/rest/:table: permite allowlist (GET cacheado MISS->HIT) y bloquea tablas privadas (403) y escrituras (405)", async () => {
+    const forbiddenRes = await worker.fetch(new Request("https://videoclub.digital/api/rest/user_movie_entries?select=*"), {}, defaultCtx);
+    assert.equal(forbiddenRes.status, 403);
+
+    const writeRes = await worker.fetch(new Request("https://videoclub.digital/api/rest/studios", { method: "POST" }), {}, defaultCtx);
+    assert.equal(writeRes.status, 405);
+
+    const req1 = new Request("https://videoclub.digital/api/rest/studios?limit=1&code=eq.a24&select=code,thumbhash_st");
+    const res1 = await worker.fetch(req1, {}, defaultCtx);
+    assert.equal(res1.status, 200);
+    assert.equal(res1.headers.get("X-Edge-Cache"), "MISS");
+    assert.deepEqual(await res1.json(), [{ code: "a24", thumbhash_st: "data:image/webp;base64,sample" }]);
+    const afterMissCalls = fetchCalls.length;
+
+    // Mismos parámetros en distinto orden deben golpear exactamente la misma clave canónica
+    const req2 = new Request("https://videoclub.digital/api/rest/studios?select=code,thumbhash_st&code=eq.a24&limit=1");
+    const res2 = await worker.fetch(req2, {}, defaultCtx);
+    assert.equal(res2.status, 200);
+    assert.equal(res2.headers.get("X-Edge-Cache"), "HIT");
+    assert.equal(fetchCalls.length, afterMissCalls, "Parámetros equivalentes en distinto orden deben reutilizar caché");
   });
 
   test("seo-types.js: todos los exports están definidos (sin imports rotos en Vite SSR)", () => {

@@ -868,4 +868,34 @@ describe("Componente Sidebar (src/js/components/sidebar.ts) - Tests de Caracteri
       sidebarModule.disposeSidebarEvents();
     }
   });
+
+  test("Autocompletado local 0 ms: géneros (con sinónimos) y países resuelven en memoria sin invocar RPC", async () => {
+    const supabase = await apiModule.getSupabase();
+    const origRpc = supabase.rpc;
+    let rpcInvocations = 0;
+    supabase.rpc = () => {
+      rpcInvocations++;
+      const p = Promise.resolve({ data: [], error: null });
+      p.abortSignal = () => p;
+      return p;
+    };
+
+    try {
+      const genresSciFi = await apiModule.fetchGenreSuggestions("ciencia");
+      assert.ok(genresSciFi.includes("Sci-Fi"), "Debe resolver 'ciencia' -> 'Sci-Fi' en memoria");
+
+      const genresHorror = await apiModule.fetchGenreSuggestions("horror");
+      assert.ok(genresHorror.includes("Terror"), "Debe resolver sinónimo inglés 'horror' -> 'Terror' en memoria");
+
+      const countriesEsp = await apiModule.fetchCountrySuggestions("esp");
+      assert.equal(countriesEsp[0], "España", "Debe priorizar prefijo 'España' en memoria");
+
+      const countriesNoRegion = await apiModule.fetchCountrySuggestions("latam");
+      assert.deepEqual(countriesNoRegion, [], "No debe devolver grupos regionales en el autocompletado de países");
+
+      assert.equal(rpcInvocations, 0, "Ni géneros ni países deben emitir llamadas RPC a Supabase");
+    } finally {
+      supabase.rpc = origRpc;
+    }
+  });
 });

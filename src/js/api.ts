@@ -22,6 +22,7 @@ import {
   toSlug,
 } from "./contracts.js";
 import { Movie, ActiveFilters, ApiResponse, PersonDetails, MappedMovie } from "./types.js";
+import { OFFICIAL_GENRES, GENRE_SYNONYMS, GENRE_SLUG_MAP, COUNTRY_SLUG_MAP } from "../shared/slugs.js";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getSupabase } from "./supabaseClient.js";
 import { getCurrentSession, hasStoredAuthSessionOrHash } from "./authSession.js";
@@ -205,6 +206,36 @@ function shapeAndMapRawMovieRow(mRaw: unknown): MappedMovie {
 
 
 /**
+ * Determina si estamos en navegador real (no en entorno de tests Node con mocks de Supabase)
+ * para enrutar lecturas públicas a través de los proxies Edge cacheados (/api/*)
+ * sin descargar el SDK pesado de @supabase/supabase-js (Lazy Auth).
+ */
+function canUseEdgeApi(): boolean {
+  const globalProc = (globalThis as unknown as { process?: { env?: Record<string, string | undefined> } })?.process;
+  const isBrowser = typeof window !== "undefined" && typeof window.fetch === "function";
+  const isTest = Boolean(globalProc?.env?.NODE_ENV === "test") || Boolean((globalThis as unknown as Record<string, unknown>)?._isTestEnv);
+  return isBrowser && !isTest;
+}
+
+async function fetchEdgeRestJson<T>(
+  table: "people" | "studios" | "selections" | "movies",
+  params: URLSearchParams,
+  signal?: AbortSignal | null
+): Promise<{ ok: true; data: T } | { ok: false }> {
+  const response = await fetch(`/api/rest/${table}?${params.toString()}`, {
+    method: "GET",
+    headers: {
+      "Accept": "application/json",
+      "apikey": CONFIG.SUPABASE_ANON_KEY,
+    },
+    signal: signal ?? undefined,
+  });
+  if (!response.ok) return { ok: false };
+  const data = (await response.json()) as T;
+  return { ok: true, data };
+}
+
+/**
  * Invoca el motor de búsqueda del catálogo público utilizando el endpoint perimetral
  * optimizado con Edge Caching (/api/rpc/search_movies_offset) cuando se ejecuta en el navegador.
  * Dispone de fallback resiliente transparente hacia Supabase SDK directo en caso de error o tests.
@@ -214,11 +245,7 @@ async function executeCatalogRpc(
   signal?: AbortSignal | null,
   passedSupabase?: SupabaseClient | null
 ): Promise<{ data: unknown; error: unknown }> {
-  const globalProc = (globalThis as unknown as { process?: { env?: Record<string, string | undefined> } })?.process;
-  const isBrowser = typeof window !== "undefined" && typeof window.fetch === "function";
-  const isTest = Boolean(globalProc?.env?.NODE_ENV === "test") || Boolean((globalThis as unknown as Record<string, unknown>)?._isTestEnv);
-
-  if (isBrowser && !isTest) {
+  if (canUseEdgeApi()) {
     try {
       const response = await fetch("/api/rpc/search_movies_offset", {
         method: "POST",
@@ -798,36 +825,72 @@ export async function fetchPersonDetails(type: 'director' | 'actor', name: strin
   const wildcardPattern = words.length > 0 ? `%${words.join('%')}%` : `%${nameNorm}%`;
 
   try {
-    const supabase = await getSupabase();
     const safeNameNorm = `"${nameNorm.replace(/"/g, '""')}"`;
     const safeNameLike = `"%${name.replace(/"/g, '""')}%"`;
-
     const selectFields = 'id, name, slug, type, vip, thumbhash_st, birthday, deathday, place_of_birth, biography, titulo_bio, countries(name, code), components';
+    const orExpr = type === 'director'
+      ? `name_norm.eq.${safeNameNorm},components.ilike.${safeNameLike}`
+      : `name_norm.eq.${safeNameNorm}`;
 
-    // 1. Intento de coincidencia exacta prioritario (name_norm o components para colectivos) filtrado por tipo de rol
-    let primaryRes = await supabase
-      .from('people')
-      .select(selectFields)
-      .in('type', roleTypes)
-      .or(type === 'director' ? `name_norm.eq.${safeNameNorm},components.ilike.${safeNameLike}` : `name_norm.eq.${safeNameNorm}`)
-      .limit(1);
+    let rowData: Record<string, unknown> | null = null;
+    let queryError: unknown = null;
+    let resolvedViaEdge = false;
 
-    // 2. Si no hay coincidencia exacta (ej. slug parcial o variantes), fallback con todas las palabras
-    if (!primaryRes.data || (Array.isArray(primaryRes.data) && primaryRes.data.length === 0)) {
-      primaryRes = await supabase
+    if (canUseEdgeApi()) {
+      try {
+        const primaryParams = new URLSearchParams({
+          select: selectFields,
+          type: `in.(${roleTypes.join(",")})`,
+          or: `(${orExpr})`,
+          limit: "1",
+        });
+        let edgeRes = await fetchEdgeRestJson<unknown[]>("people", primaryParams);
+        if (edgeRes.ok && Array.isArray(edgeRes.data) && edgeRes.data.length === 0) {
+          const fallbackParams = new URLSearchParams({
+            select: selectFields,
+            type: `in.(${roleTypes.join(",")})`,
+            name_norm: `ilike.${wildcardPattern}`,
+            limit: "1",
+          });
+          edgeRes = await fetchEdgeRestJson<unknown[]>("people", fallbackParams);
+        }
+        if (edgeRes.ok) {
+          resolvedViaEdge = true;
+          rowData = (Array.isArray(edgeRes.data) ? edgeRes.data[0] : edgeRes.data) as Record<string, unknown> | null;
+        }
+      } catch {
+        // Fallback resiliente a Supabase SDK
+      }
+    }
+
+    if (!resolvedViaEdge) {
+      const supabase = await getSupabase();
+      // 1. Intento de coincidencia exacta prioritario (name_norm o components para colectivos) filtrado por tipo de rol
+      let primaryRes = await supabase
         .from('people')
         .select(selectFields)
         .in('type', roleTypes)
-        .ilike('name_norm', wildcardPattern)
+        .or(orExpr)
         .limit(1);
+
+      // 2. Si no hay coincidencia exacta (ej. slug parcial o variantes), fallback con todas las palabras
+      if (!primaryRes.data || (Array.isArray(primaryRes.data) && primaryRes.data.length === 0)) {
+        primaryRes = await supabase
+          .from('people')
+          .select(selectFields)
+          .in('type', roleTypes)
+          .ilike('name_norm', wildcardPattern)
+          .limit(1);
+      }
+
+      queryError = primaryRes.error;
+      const rawData = primaryRes.data as unknown;
+      rowData = (Array.isArray(rawData) ? rawData[0] : rawData) as Record<string, unknown> | null;
     }
 
-    const rawData = primaryRes.data as unknown;
-    const rowData = (Array.isArray(rawData) ? rawData[0] : rawData) as Record<string, any> | null;
-
-    if (primaryRes.error || !rowData) {
-      if (primaryRes.error && import.meta.env.DEV) {
-        console.warn(`[API] Error al cargar detalles de la persona (${type}: ${name}):`, primaryRes.error);
+    if (queryError || !rowData) {
+      if (queryError && import.meta.env.DEV) {
+        console.warn(`[API] Error al cargar detalles de la persona (${type}: ${name}):`, queryError);
       }
       personCache.set(key, NOT_FOUND);
       return null;
@@ -883,11 +946,29 @@ export async function fetchGroupDetails(
     return groupDetailsCache.get(cacheKey) || null;
   }
 
+  const table = type === "studio" ? "studios" : "selections";
+
+  if (canUseEdgeApi()) {
+    try {
+      const edgeRes = await fetchEdgeRestJson<Array<{ thumbhash_st?: string | null }>>(
+        table,
+        new URLSearchParams({ select: "code,thumbhash_st", code: `eq.${normCode}`, limit: "1" })
+      );
+      if (edgeRes.ok) {
+        const row = Array.isArray(edgeRes.data) ? edgeRes.data[0] : null;
+        const result = { thumbhash_st: row?.thumbhash_st || null };
+        groupDetailsCache.set(cacheKey, result);
+        return result;
+      }
+    } catch {
+      // Fallback resiliente a Supabase SDK
+    }
+  }
+
   const supabase = await getSupabase();
   if (!supabase) return null;
 
   try {
-    const table = type === "studio" ? "studios" : "selections";
     const { data, error } = await supabase
       .from(table)
       .select("code, thumbhash_st")
@@ -916,6 +997,99 @@ export async function fetchGroupDetails(
 
 // --- SUGERENCIAS (AUTOCOMPLETE) ---
 
+// Índices en memoria para taxonomías cerradas (21 géneros y países del SSOT): 0 ms y cero red
+const EXTRA_GENRE_SYNONYMS: Record<string, string[]> = {
+  "Acción": ["action", "adrenalina"],
+  "Animación": ["animation", "animado", "dibujos", "cgi"],
+  "Aventuras": ["adventure", "epico"],
+  "Bélico": ["war"],
+  "Biografía": ["biography", "biopic"],
+  "Noir": ["filmnoir", "negro", "neo-noir"],
+  "Comedia": ["comedy", "humor", "comico"],
+  "Crimen": ["crime", "policiaco", "policial", "criminal", "delito", "mafia"],
+  "Deporte": ["sport", "deportes"],
+  "Documental": ["documentary"],
+  "Drama": ["dramatico"],
+  "Familiar": ["family"],
+  "Fantasía": ["fantasy", "fantastico"],
+  "Histórico": ["history", "epoca"],
+  "Intriga": ["mystery", "enigma", "investigacion"],
+  "Música": ["music", "canciones"],
+  "Romance": ["love", "amor"],
+  "Sci-Fi": ["ciencia ficcion", "futurista", "distopia"],
+  "Terror": ["horror", "miedo"],
+  "Thriller": ["psicologico", "tension"],
+  "Western": ["oeste", "vaqueros"],
+};
+
+const GENRE_SEARCH_INDEX = OFFICIAL_GENRES.map((name) => {
+  const normName = normalizeText(name);
+  const slug = toSlug(name);
+  const synSet = new Set<string>(EXTRA_GENRE_SYNONYMS[name] || []);
+  for (const [synSlug, targetSlug] of Object.entries(GENRE_SYNONYMS)) {
+    if (targetSlug === slug || GENRE_SLUG_MAP[targetSlug] === name) {
+      synSet.add(synSlug.replace(/-/g, " "));
+      synSet.add(synSlug);
+    }
+  }
+  return {
+    name,
+    normName,
+    normCompact: normName.replace(/[\s-]/g, ""),
+    synonyms: Array.from(synSet).map((s) => normalizeText(s)),
+  };
+});
+
+const COUNTRY_SEARCH_INDEX = Object.values(COUNTRY_SLUG_MAP)
+  .filter((name) => name !== "latam" && name !== "nordic")
+  .map((name) => ({
+    name,
+    normName: normalizeText(name),
+  }));
+
+export async function fetchGenreSuggestions(term: string): Promise<string[]> {
+  const q = normalizeText(term || "");
+  if (q.length < 2) return [];
+  const qCompact = q.replace(/[\s-]/g, "");
+
+  return GENRE_SEARCH_INDEX
+    .filter(
+      (g) =>
+        g.normName.includes(q) ||
+        g.normCompact.includes(qCompact) ||
+        g.synonyms.some((s) => s.includes(q))
+    )
+    .sort((a, b) => {
+      const aStarts = a.normName.startsWith(q) ? 0 : 1;
+      const bStarts = b.normName.startsWith(q) ? 0 : 1;
+      if (aStarts !== bStarts) return aStarts - bStarts;
+      return a.name.length - b.name.length;
+    })
+    .slice(0, 5)
+    .map((g) => g.name);
+}
+
+export async function fetchCountrySuggestions(term: string): Promise<string[]> {
+  const q = normalizeText(term || "");
+  if (q.length < 2) return [];
+
+  const scored: Array<{ name: string; rank: number }> = [];
+  for (const c of COUNTRY_SEARCH_INDEX) {
+    if (c.normName.startsWith(q)) {
+      scored.push({ name: c.name, rank: 1 });
+    } else if (c.normName.includes(` ${q}`)) {
+      scored.push({ name: c.name, rank: 2 });
+    } else if (c.normName.includes(q)) {
+      scored.push({ name: c.name, rank: 3 });
+    }
+  }
+
+  return scored
+    .sort((a, b) => (a.rank - b.rank) || (a.name.length - b.name.length) || a.name.localeCompare(b.name, "es"))
+    .slice(0, 5)
+    .map((c) => c.name);
+}
+
 const fetchSuggestions = async (rpcName: string, searchTerm: string): Promise<string[]> => {
   if (!searchTerm || searchTerm.length < 2) return [];
 
@@ -926,6 +1100,30 @@ const fetchSuggestions = async (rpcName: string, searchTerm: string): Promise<st
   const controller = createAbortableRequest(`suggestion-${rpcName}`);
 
   try {
+    if (canUseEdgeApi()) {
+      try {
+        const response = await fetch(`/api/rpc/${rpcName}`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "apikey": CONFIG.SUPABASE_ANON_KEY,
+          },
+          body: JSON.stringify({ search_term: searchTerm }),
+          signal: controller.signal,
+        });
+
+        if (response.ok) {
+          const data = (await response.json()) as Array<{ suggestion: string }>;
+          const results = (Array.isArray(data) ? data : []).map(item => item.suggestion);
+          suggestionsCache.set(cacheKey, results);
+          return results;
+        }
+      } catch (edgeErr: unknown) {
+        if (isAbortError(edgeErr, controller.signal)) return [];
+        // Fallback resiliente a Supabase SDK
+      }
+    }
+
     const supabase = await getSupabase();
 
     const { data, error } = await supabase.rpc(rpcName, { search_term: searchTerm }).abortSignal(controller.signal);
@@ -951,9 +1149,7 @@ const fetchSuggestions = async (rpcName: string, searchTerm: string): Promise<st
   }
 };
 
-export const fetchGenreSuggestions = (term: string) => fetchSuggestions("get_genre_suggestions", term);
 export const fetchDirectorSuggestions = (term: string) => fetchSuggestions("get_director_suggestions", term);
-export const fetchCountrySuggestions = (term: string) => fetchSuggestions("get_country_suggestions", term);
 export const fetchActorSuggestions = async (term: string): Promise<string[]> => {
   const suggestions = await fetchSuggestions("get_actor_suggestions", term);
   // Filtrar actores ignorados (animación, etc.)
@@ -969,6 +1165,21 @@ export async function fetchMovieById(id: number | string): Promise<MappedMovie |
   if (!normId || isNaN(normId)) return null;
 
   try {
+    if (canUseEdgeApi()) {
+      try {
+        const edgeRes = await fetchEdgeRestJson<unknown[]>(
+          "movies",
+          new URLSearchParams({ select: "*,countries(name,code)", id: `eq.${normId}`, limit: "1" })
+        );
+        if (edgeRes.ok) {
+          const row = Array.isArray(edgeRes.data) ? edgeRes.data[0] : null;
+          return row ? shapeAndMapRawMovieRow(row) : null;
+        }
+      } catch {
+        // Fallback resiliente a Supabase SDK
+      }
+    }
+
     const supabaseClient = await getSupabase();
     const { data, error } = await supabaseClient
       .from("movies")
