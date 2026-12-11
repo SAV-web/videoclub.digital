@@ -190,10 +190,30 @@ END $$;
 CREATE UNIQUE INDEX IF NOT EXISTS movies_slug_idx ON public.movies(slug);
 DROP INDEX IF EXISTS public.movies_relevance_idx;
 CREATE INDEX IF NOT EXISTS idx_movies_relevance_id ON public.movies(relevance ASC, id ASC);
-CREATE INDEX IF NOT EXISTS movies_year_idx ON public.movies(year DESC);
+
+-- Índices de ordenación alineados con ORDER BY de search_movies_offset (recreación idempotente si difieren)
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM pg_indexes
+        WHERE schemaname = 'public' AND tablename = 'movies' AND indexname = 'movies_year_idx'
+          AND indexdef NOT ILIKE '%year DESC, relevance, id%'
+    ) THEN
+        DROP INDEX public.movies_year_idx;
+    END IF;
+    IF EXISTS (
+        SELECT 1 FROM pg_indexes
+        WHERE schemaname = 'public' AND tablename = 'movies' AND indexname = 'movies_imdb_votes_idx'
+          AND indexdef NOT ILIKE '%imdb_votes DESC NULLS LAST, relevance, id%'
+    ) THEN
+        DROP INDEX public.movies_imdb_votes_idx;
+    END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS movies_year_idx ON public.movies(year DESC, relevance ASC, id ASC);
 CREATE INDEX IF NOT EXISTS movies_avg_rating_idx ON public.movies(avg_rating DESC NULLS LAST, relevance ASC);
 CREATE INDEX IF NOT EXISTS movies_fa_votes_idx ON public.movies(fa_votes DESC NULLS LAST);
-CREATE INDEX IF NOT EXISTS movies_imdb_votes_idx ON public.movies(imdb_votes DESC NULLS LAST);
+CREATE INDEX IF NOT EXISTS movies_imdb_votes_idx ON public.movies(imdb_votes DESC NULLS LAST, relevance ASC, id ASC);
+CREATE INDEX IF NOT EXISTS movies_country_covering_idx ON public.movies(country_id) INCLUDE (year, avg_rating, fa_rating, imdb_rating, fa_votes, imdb_votes, relevance, type);
 
 CREATE INDEX IF NOT EXISTS movie_genres_genre_id_idx ON public.movie_genres(genre_id);
 CREATE INDEX IF NOT EXISTS movie_directors_director_id_idx ON public.movie_directors(director_id);
@@ -207,7 +227,19 @@ CREATE INDEX IF NOT EXISTS idx_people_name_norm ON public.people(name_norm);
 CREATE INDEX IF NOT EXISTS idx_people_name_alnum ON public.people (regexp_replace(name_norm, '[^a-z0-9]', '', 'g'));
 CREATE INDEX IF NOT EXISTS idx_people_name_norm_trgm ON public.people USING gin(name_norm extensions.gin_trgm_ops);
 CREATE INDEX IF NOT EXISTS idx_people_components_trgm ON public.people USING gin(public.unaccent_immutable(lower(components)) extensions.gin_trgm_ops) WHERE components IS NOT NULL;
-DROP INDEX IF EXISTS public.idx_people_country_id;
+CREATE INDEX IF NOT EXISTS idx_people_type ON public.people(type);
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM pg_indexes
+        WHERE schemaname = 'public' AND tablename = 'people' AND indexname = 'idx_people_vip'
+          AND indexdef NOT ILIKE '%WHERE (vip <> 0)%'
+    ) THEN
+        DROP INDEX public.idx_people_vip;
+    END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS idx_people_vip ON public.people(vip) WHERE vip <> 0;
+CREATE INDEX IF NOT EXISTS idx_people_country_id ON public.people(country_id) WHERE country_id IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS movies_genres_tsv_idx ON public.movies USING GIN(genres_tsv);
 CREATE INDEX IF NOT EXISTS movies_directors_tsv_idx ON public.movies USING GIN(directors_tsv);
@@ -260,9 +292,22 @@ BEGIN
 
         CREATE UNIQUE INDEX mv_actor_suggestions_id_idx ON public.mv_actor_suggestions(id);
         CREATE INDEX mv_actor_suggestions_name_norm_trgm_idx ON public.mv_actor_suggestions USING gin(name_norm extensions.gin_trgm_ops);
-        CREATE INDEX mv_actor_suggestions_count_idx ON public.mv_actor_suggestions(movie_count DESC);
+        CREATE INDEX mv_actor_suggestions_dots_idx ON public.mv_actor_suggestions(name_norm) INCLUDE (name, movie_count) WHERE name_norm LIKE '%.%';
     END IF;
 END $$;
+
+DROP INDEX IF EXISTS public.mv_actor_suggestions_count_idx;
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM pg_indexes
+        WHERE schemaname = 'public' AND tablename = 'mv_actor_suggestions' AND indexname = 'mv_actor_suggestions_dots_idx'
+          AND indexdef NOT ILIKE '%INCLUDE%'
+    ) THEN
+        DROP INDEX public.mv_actor_suggestions_dots_idx;
+    END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS mv_actor_suggestions_dots_idx ON public.mv_actor_suggestions(name_norm) INCLUDE (name, movie_count) WHERE name_norm LIKE '%.%';
 
 -- 2. Sugerencias de Directores sobre 'public.people'
 DO $$
@@ -301,9 +346,22 @@ BEGIN
         CREATE UNIQUE INDEX mv_director_suggestions_id_idx ON public.mv_director_suggestions(id);
         CREATE INDEX mv_director_suggestions_name_norm_trgm_idx ON public.mv_director_suggestions USING gin(name_norm extensions.gin_trgm_ops);
         CREATE INDEX mv_director_suggestions_comp_norm_trgm_idx ON public.mv_director_suggestions USING gin(components_norm extensions.gin_trgm_ops) WHERE components_norm <> '';
-        CREATE INDEX mv_director_suggestions_count_idx ON public.mv_director_suggestions(movie_count DESC);
+        CREATE INDEX mv_director_suggestions_dots_idx ON public.mv_director_suggestions(name_norm) INCLUDE (name, movie_count) WHERE name_norm LIKE '%.%';
     END IF;
 END $$;
+
+DROP INDEX IF EXISTS public.mv_director_suggestions_count_idx;
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM pg_indexes
+        WHERE schemaname = 'public' AND tablename = 'mv_director_suggestions' AND indexname = 'mv_director_suggestions_dots_idx'
+          AND indexdef NOT ILIKE '%INCLUDE%'
+    ) THEN
+        DROP INDEX public.mv_director_suggestions_dots_idx;
+    END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS mv_director_suggestions_dots_idx ON public.mv_director_suggestions(name_norm) INCLUDE (name, movie_count) WHERE name_norm LIKE '%.%';
 
 -- 5.3. Revocación incondicional de acceso público directo a las vistas materializadas
 -- (El acceso se realiza exclusivamente a través de las funciones RPC SECURITY DEFINER)
@@ -335,7 +393,7 @@ DECLARE
     v_like_dot_sp text;
     v_like_dot_cmp text;
 BEGIN
-    IF length(v_raw) < 2 THEN
+    IF length(v_raw) < 2 OR length(v_raw) > 80 THEN
         RETURN;
     END IF;
 
@@ -358,9 +416,18 @@ BEGIN
         SELECT m.name, m.name_norm, m.movie_count
         FROM public.mv_actor_suggestions m
         WHERE m.name_norm LIKE v_like_nq
-           OR (v_has_hyphen AND m.name_norm LIKE v_like_hyph)
-           OR (m.name_norm LIKE '%.%' AND replace(replace(m.name_norm, '.', ' '), '  ', ' ') LIKE v_like_dot_sp)
-           OR (v_has_compact AND m.name_norm LIKE '%.%' AND replace(m.name_norm, '.', '') LIKE v_like_dot_cmp)
+        UNION
+        SELECT m.name, m.name_norm, m.movie_count
+        FROM public.mv_actor_suggestions m
+        WHERE v_has_hyphen AND m.name_norm LIKE v_like_hyph
+        UNION
+        SELECT m.name, m.name_norm, m.movie_count
+        FROM public.mv_actor_suggestions m
+        WHERE m.name_norm LIKE '%.%'
+          AND (
+              replace(replace(m.name_norm, '.', ' '), '  ', ' ') LIKE v_like_dot_sp
+              OR (v_has_compact AND replace(m.name_norm, '.', '') LIKE v_like_dot_cmp)
+          )
     )
     SELECT matched.name
     FROM matched
@@ -397,7 +464,7 @@ DECLARE
     v_like_dot_sp text;
     v_like_dot_cmp text;
 BEGIN
-    IF length(v_raw) < 2 THEN
+    IF length(v_raw) < 2 OR length(v_raw) > 80 THEN
         RETURN;
     END IF;
 
@@ -416,8 +483,24 @@ BEGIN
     v_like_dot_cmp := '%' || v_compact || '%';
 
     RETURN QUERY
-    WITH direct_matches AS (
-        -- 1. Coincidencia directa por el nombre del director o colectivo/dúo
+    WITH direct_candidates AS (
+        SELECT d.name, d.name_norm, d.movie_count
+        FROM public.mv_director_suggestions d
+        WHERE d.name_norm LIKE v_like_nq
+        UNION
+        SELECT d.name, d.name_norm, d.movie_count
+        FROM public.mv_director_suggestions d
+        WHERE v_has_hyphen AND d.name_norm LIKE v_like_hyph
+        UNION
+        SELECT d.name, d.name_norm, d.movie_count
+        FROM public.mv_director_suggestions d
+        WHERE d.name_norm LIKE '%.%'
+          AND (
+              replace(replace(d.name_norm, '.', ' '), '  ', ' ') LIKE v_like_dot_sp
+              OR (v_has_compact AND replace(d.name_norm, '.', '') LIKE v_like_dot_cmp)
+          )
+    ),
+    direct_matches AS (
         SELECT
             d.name AS suggestion,
             d.movie_count,
@@ -429,14 +512,28 @@ BEGIN
                 WHEN (' ' || dn.words) LIKE ('% ' || v_words || '%') THEN 3
                 ELSE 4
             END AS match_rank
-        FROM public.mv_director_suggestions d
+        FROM direct_candidates d
         CROSS JOIN LATERAL (
             SELECT trim(regexp_replace(replace(replace(d.name_norm, '.', ' '), '-', ' '), '\s+', ' ', 'g')) AS words
         ) dn
-        WHERE d.name_norm LIKE v_like_nq
-           OR (v_has_hyphen AND d.name_norm LIKE v_like_hyph)
-           OR (d.name_norm LIKE '%.%' AND replace(replace(d.name_norm, '.', ' '), '  ', ' ') LIKE v_like_dot_sp)
-           OR (v_has_compact AND d.name_norm LIKE '%.%' AND replace(d.name_norm, '.', '') LIKE v_like_dot_cmp)
+    ),
+    component_candidates AS (
+        SELECT d.name, d.components, d.movie_count
+        FROM public.mv_director_suggestions d
+        WHERE d.components_norm <> '' AND d.components_norm LIKE v_like_nq
+        UNION
+        SELECT d.name, d.components, d.movie_count
+        FROM public.mv_director_suggestions d
+        WHERE v_has_hyphen AND d.components_norm <> '' AND d.components_norm LIKE v_like_hyph
+        UNION
+        SELECT d.name, d.components, d.movie_count
+        FROM public.mv_director_suggestions d
+        WHERE d.components_norm <> ''
+          AND d.components_norm LIKE '%.%'
+          AND (
+              replace(replace(d.components_norm, '.', ' '), '  ', ' ') LIKE v_like_dot_sp
+              OR (v_has_compact AND replace(d.components_norm, '.', '') LIKE v_like_dot_cmp)
+          )
     ),
     component_matches AS (
         -- 2. Sugerir el integrante y el nombre del colectivo/dúo en un solo escaneo
@@ -451,7 +548,7 @@ BEGIN
                 WHEN (' ' || cn.words) LIKE ('% ' || v_words || '%') THEN 3
                 ELSE 4
             END AS match_rank
-        FROM public.mv_director_suggestions d
+        FROM component_candidates d
         CROSS JOIN LATERAL unnest(string_to_array(d.components, ',')) AS comp(name)
         CROSS JOIN LATERAL (
             SELECT
@@ -459,19 +556,10 @@ BEGIN
                 trim(regexp_replace(replace(replace(public.unaccent_immutable(lower(TRIM(comp.name))), '.', ' '), '-', ' '), '\s+', ' ', 'g')) AS words
         ) cn
         CROSS JOIN LATERAL (VALUES (TRIM(comp.name)), (d.name)) AS v(suggestion)
-        WHERE d.components IS NOT NULL
-          AND (
-              d.components_norm LIKE v_like_nq
-              OR (v_has_hyphen AND d.components_norm LIKE v_like_hyph)
-              OR (d.components_norm LIKE '%.%' AND replace(replace(d.components_norm, '.', ' '), '  ', ' ') LIKE v_like_dot_sp)
-              OR (v_has_compact AND d.components_norm LIKE '%.%' AND replace(d.components_norm, '.', '') LIKE v_like_dot_cmp)
-          )
-          AND (
-              cn.comp_norm LIKE v_like_nq
-              OR (v_has_hyphen AND cn.comp_norm LIKE v_like_hyph)
-              OR (cn.comp_norm LIKE '%.%' AND replace(replace(cn.comp_norm, '.', ' '), '  ', ' ') LIKE v_like_dot_sp)
-              OR (v_has_compact AND cn.comp_norm LIKE '%.%' AND replace(cn.comp_norm, '.', '') LIKE v_like_dot_cmp)
-          )
+        WHERE cn.comp_norm LIKE v_like_nq
+           OR (v_has_hyphen AND cn.comp_norm LIKE v_like_hyph)
+           OR (cn.comp_norm LIKE '%.%' AND replace(replace(cn.comp_norm, '.', ' '), '  ', ' ') LIKE v_like_dot_sp)
+           OR (v_has_compact AND cn.comp_norm LIKE '%.%' AND replace(cn.comp_norm, '.', '') LIKE v_like_dot_cmp)
     ),
     all_matches AS (
         SELECT * FROM direct_matches
@@ -573,6 +661,7 @@ BEGIN
     EXECUTE 'DROP POLICY IF EXISTS "Public can read studios" ON public.studios;';
 
     FOREACH t_name IN ARRAY catalog_tables LOOP
+        EXECUTE format('REVOKE INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER ON TABLE public.%I FROM anon, authenticated;', t_name);
         IF NOT EXISTS (
             SELECT 1 FROM pg_policies 
             WHERE schemaname = 'public' AND tablename = t_name AND policyname = 'Enable read access for all users'
@@ -607,12 +696,16 @@ CREATE POLICY "Staging access restricted to service_role" ON public.movies_stagi
 DROP POLICY IF EXISTS "People staging access restricted to service_role" ON public.people_staging;
 CREATE POLICY "People staging access restricted to service_role" ON public.people_staging FOR ALL TO service_role USING (true);
 
--- 6.3. Políticas RLS consolidadas para la tabla 'user_movie_entries'
+-- 6.3. Políticas RLS y DCL consolidadas para la tabla 'user_movie_entries'
 -- Optimización: (select auth.uid()) se evalúa como InitPlan (1 sola vez por consulta)
+REVOKE ALL ON TABLE public.user_movie_entries FROM anon;
+REVOKE TRUNCATE, REFERENCES, TRIGGER ON TABLE public.user_movie_entries FROM authenticated;
+
 DROP POLICY IF EXISTS "Los usuarios pueden gestionar sus propias entradas" ON public.user_movie_entries;
 
 CREATE POLICY "Los usuarios pueden gestionar sus propias entradas"
 ON public.user_movie_entries FOR ALL
+TO authenticated
 USING ( (select auth.uid()) = user_id )
 WITH CHECK ( (select auth.uid()) = user_id );
 

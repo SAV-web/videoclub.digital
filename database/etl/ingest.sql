@@ -12,6 +12,9 @@
 -- Procesa atómicamente el catálogo y actualiza personas VIPs
 SELECT public.process_staging_data();
 
+-- 1b. Limpieza de tablas temporales de staging (recupera ~16 MB de almacenamiento tras ingesta exitosa)
+TRUNCATE TABLE public.movies_staging, public.people_staging;
+
 -- 2. Refresco Concurrente de Vistas Materializadas
 -- Actualiza los índices de autocompletado en milisegundos sin bloquear consultas de usuarios
 REFRESH MATERIALIZED VIEW CONCURRENTLY public.mv_actor_suggestions;
