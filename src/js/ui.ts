@@ -573,13 +573,20 @@ export function updateMobileStatusBar(
     "year,asc": "más antiguas"
   };
 
+  const currentPage = getCurrentPage();
+  const pageSize = getCurrentPageSize();
+  const hasVip = Boolean(typeof document !== "undefined" && document.querySelector(".person-card, .collection-card, .studio-card"));
+  const gridTotalItems = totalMovies > 0 && hasVip ? totalMovies + 1 : totalMovies;
+  const totalPages = totalMovies > 0 ? getAdjustedTotalPages(gridTotalItems, pageSize) : 0;
+
   const hasActiveFilters = showTotalCount || hasActiveMeaningfulFilters() || (filters.mediaType && filters.mediaType !== 'all') || (filters.sort && filters.sort !== DEFAULTS.SORT);
 
-  // Si hay algún filtro activo o se debe mostrar el contador detallado
-  if (hasActiveFilters) {
+  // Si hay algún filtro activo, se debe mostrar el contador detallado o estamos paginando (> 1)
+  if (hasActiveFilters || (currentPage > 1 && totalPages > 1)) {
     const segments: string[] = [];
 
-    // Conteo de títulos (solo visible cuando no supere los 100 títulos)
+    // Conteo de títulos (solo visible cuando no supere los 100 títulos);
+    // cuando no sale el número de títulos y hay más de 1 página, indicamos "X de Y" delante.
     if (totalMovies > 0 && totalMovies <= 100) {
       let noun = totalMovies === 1 ? "título" : "títulos";
       if (filters.mediaType === "series") {
@@ -588,6 +595,8 @@ export function updateMobileStatusBar(
         noun = totalMovies === 1 ? "película" : "películas";
       }
       segments.push(`${totalMovies.toLocaleString("es-ES")} ${noun}`);
+    } else if (totalMovies > 100 && totalPages > 1) {
+      segments.push(`${currentPage} de ${totalPages}`);
     }
 
     const formatPersonLabel = (raw: string) => raw
@@ -625,7 +634,7 @@ export function updateMobileStatusBar(
       segments.push(`selección ${selName}`);
     } else if (filters.studio) {
       const studioName = FILTER_CONFIG.studio?.items[filters.studio] || STUDIO_DATA[filters.studio]?.title || filters.studio;
-      segments.push(`© ${studioName}`);
+      segments.push(`©${studioName}`);
     }
 
     // 5. Búsqueda por texto libre

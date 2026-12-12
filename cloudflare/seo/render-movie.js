@@ -386,6 +386,81 @@ ${headHtml}
           img.addEventListener('load', function () { img.classList.add('loaded'); });
         }
       }
+
+      var modal = document.getElementById('quick-view-modal');
+      var content = document.getElementById('quick-view-content');
+      if (!modal || !content) return;
+
+      var spaHomeUrl = ${JSON.stringify(baseUrl)};
+
+      // 1. En móvil: pulsar el cartel amplía/restaura su tamaño (70% <-> 100%) igual que en la SPA
+      var posterLink = content.querySelector('.poster-media-link');
+      if (posterLink) {
+        posterLink.addEventListener('click', function (e) {
+          if (window.matchMedia('(max-width: 768px)').matches) {
+            e.preventDefault();
+            modal.classList.toggle('hide-arrows');
+          }
+        });
+      }
+
+      // 2. En móvil vertical: deslizar hacia abajo desde el tope cierra la ficha y conduce a la SPA
+      var startY = 0;
+      var startX = 0;
+      var currentY = 0;
+      var startTime = 0;
+      var isDragging = false;
+
+      modal.addEventListener('touchstart', function (e) {
+        if (!e.touches || e.touches.length !== 1) return;
+        startY = e.touches[0].clientY;
+        startX = e.touches[0].clientX;
+        currentY = 0;
+        isDragging = false;
+        startTime = Date.now();
+        modal.classList.remove('is-dragging');
+      }, { passive: true });
+
+      modal.addEventListener('touchmove', function (e) {
+        if (!e.touches || e.touches.length !== 1) return;
+        var deltaY = e.touches[0].clientY - startY;
+        var deltaX = e.touches[0].clientX - startX;
+
+        if (!isDragging) {
+          if (Math.abs(deltaX) < 5 && Math.abs(deltaY) < 5) return;
+          var isMobilePortrait = window.innerWidth <= 768 && window.innerHeight > window.innerWidth;
+          if (isMobilePortrait && Math.abs(deltaY) > Math.abs(deltaX) && deltaY > 0 && content.scrollTop <= 5) {
+            isDragging = true;
+            modal.classList.add('is-dragging');
+          }
+        }
+
+        if (isDragging) {
+          if (e.cancelable) e.preventDefault();
+          var translateY = deltaY < 0 ? -Math.pow(Math.abs(deltaY), 0.75) : deltaY;
+          modal.style.transform = 'translate(-50%, ' + translateY + 'px)';
+          currentY = deltaY;
+        }
+      }, { passive: false });
+
+      var finishDrag = function () {
+        if (!isDragging) return;
+        modal.classList.remove('is-dragging');
+        var duration = Date.now() - startTime;
+        var velocityY = currentY / (duration || 1);
+
+        if (currentY > 90 || velocityY > 0.5) {
+          modal.style.transform = 'translate(-50%, 100%)';
+          window.location.href = spaHomeUrl;
+        } else {
+          modal.style.transform = '';
+        }
+        isDragging = false;
+        currentY = 0;
+      };
+
+      modal.addEventListener('touchend', finishDrag, { passive: true });
+      modal.addEventListener('touchcancel', finishDrag, { passive: true });
     })();
   </script>
 </body>

@@ -218,10 +218,10 @@ BEGIN
     END IF;
 
     -- FASE 1.4: MITIGACIÓN DE ABUSO POR PAGINACIÓN PROFUNDA (DEEP PAGINATION DOS)
-    -- El catálogo completo contiene ~15.000 títulos. Un offset superior a 15.000 excede el volumen total
-    -- de la plataforma y representa un vector de consumo abusivo de CPU/IOPS mediante ordenación y descarte masivo.
-    -- Cortocircuitamos inmediatamente devolviendo un conjunto vacío sin evaluar CTEs, ordenaciones ni conteos.
-    IF v_offset > 15000 THEN
+    -- El catálogo supera los 15.500 títulos (370+ páginas de 42 ítems) y sigue creciendo.
+    -- Un tope de 50.000 da margen cómodo (>3x el catálogo actual) mientras cortocircuita en O(1)
+    -- cualquier offset abusivo antes de evaluar CTEs, ordenaciones ni conteos.
+    IF v_offset > 50000 THEN
         RETURN json_build_object('total', 0, 'items', '[]'::json);
     END IF;
 

@@ -889,6 +889,13 @@
   line-height: inherit;
   color: inherit;
   text-decoration: none;
+
+  @media (hover: hover) and (pointer: fine) {
+    &:hover {
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+  }
 }
 
 .is-quick-view .country-info {

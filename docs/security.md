@@ -140,14 +140,14 @@ La arquitectura de VIDEOCLUB.DIGITAL opera sobre tres fronteras de confianza bie
 * **Vulnerabilidad 3 — Agotamiento de Recursos por Paginación Profunda (Deep Pagination DoS / CWE-400) en `public.search_movies_offset` ([`database/functions/search_movies_offset.sql`](../database/functions/search_movies_offset.sql)):**
   - *Diagnóstico:* La RPC pública `public.search_movies_offset` acotaba el parámetro `page_limit` entre 1 y 100 (`LEAST(GREATEST(COALESCE(page_limit, 50), 1), 100)`), pero `page_offset` carecía de cota superior (`v_offset := GREATEST(COALESCE(page_offset, 0), 0);`), admitiendo valores hasta `2.147.483.647` (máximo de entero con signo en PostgreSQL). Al ser invocable directamente por el rol público `anon` vía PostgREST, un actor malicioso podía forzar la materialización, ordenación y descarte secuencial de millones de filas en memoria (`work_mem`) y disco, agravado por la ejecución de `count(*)` si se adjuntaba `get_count = true`. Esto creaba un vector severo de denegación de servicio (DoS) por agotamiento de CPU e IOPS.
   - *Remediación (Cortocircuito Preventivo de Fase 1.4):*
-    Dado que el catálogo completo comprende ~15.000 títulos, cualquier offset superior a 15.000 excede la totalidad de la plataforma. Se añadió una cláusula de cortocircuito inmediata previa al preprocesamiento de países, resolución de *tsqueries* y ejecución de CTEs:
+    Con el catálogo superando los 15.500 títulos y en crecimiento, se fija un techo holgado de `50.000` (más de 3× el volumen actual) como cláusula de cortocircuito inmediata previa al preprocesamiento de países, resolución de *tsqueries* y ejecución de CTEs:
     ```sql
     -- FASE 1.4: MITIGACIÓN DE ABUSO POR PAGINACIÓN PROFUNDA (DEEP PAGINATION DOS / RESOURCE EXHAUSTION)
-    IF v_offset > 15000 THEN
+    IF v_offset > 50000 THEN
         RETURN json_build_object('total', 0, 'items', '[]'::json);
     END IF;
     ```
-    Si el offset supera la cota física de la plataforma, la función responde de forma instantánea un objeto JSON vacío (`{ "total": 0, "items": [] }`), garantizando complejidad temporal $O(1)$ y consumo nulo de CPU/IOPS en el motor de base de datos.
+    Si el offset supera `50.000`, la función responde de forma instantánea un objeto JSON vacío (`{ "total": 0, "items": [] }`), garantizando complejidad temporal $O(1)$ y consumo nulo de CPU/IOPS en el motor de base de datos.
 
 * **Vulnerabilidad 4 — Inflación de Arrays y Parámetros (Input Size Inflation / CWE-400) en `public.search_movies_offset` ([`database/functions/search_movies_offset.sql`](../database/functions/search_movies_offset.sql)):**
   - *Diagnóstico:* Los parámetros vectoriales `p_country_codes text[]`, `excluded_genres text[]` y `excluded_countries text[]` no poseían restricción de cardinalidad. Un cliente anónimo podía transmitir payloads JSON con miles de elementos, forzando a PostgreSQL a ejecutar bucles masivos de `unnest` y funciones de coste no despreciable (`plainto_tsquery('spanish', ...)`, `public.unaccent_immutable(...)`) por cada elemento, provocando saturación computacional. De igual modo, `search_term` carecía de cota de longitud máxima.

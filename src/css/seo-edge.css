@@ -229,17 +229,29 @@ html.dark-mode .filter-pill {
   pointer-events: none;
 }
 
-/* Margen lateral en páginas SEO del tamaño del sidebar replegado (65px a ambos lados) */
+/* Margen lateral y cabecera compacta en páginas SEO (sin afectar a la SPA) */
 @media (min-width: 769px) {
   :is(.collection-wall, .person-wall) .main-layout {
     padding-inline: 65px;
     box-sizing: border-box;
+  }
+  :is(.collection-wall, .person-wall) .main-header {
+    padding-block: 10px 8px;
+  }
+  :is(.collection-wall, .person-wall) .content {
+    padding-top: 8px;
   }
 }
 @media (max-width: 768px) {
   :is(.collection-wall, .person-wall) .main-layout {
     padding-inline: var(--space-xs, 8px);
     box-sizing: border-box;
+  }
+  :is(.collection-wall, .person-wall) .main-header {
+    padding-block: calc(6px + env(safe-area-inset-top)) 6px;
+  }
+  :is(.collection-wall, .person-wall) .content {
+    padding-top: 6px;
   }
 }
 

@@ -742,6 +742,8 @@ describe("cloudflare/worker.js (Edge Optimizer & Proxy Smoke Tests)", () => {
     assert.ok(html.includes('aria-labelledby="quick-view-title"'), "El diálogo modal debe declarar aria-labelledby");
     assert.ok(html.includes('id="quick-view-title"'), "El título H1 del modal debe tener id='quick-view-title'");
     assert.ok(html.includes(SEO_MODAL_CSS_FILENAME), "La ficha de título debe enlazar seo-modal-<hash>.css");
+    assert.ok(html.includes("modal.classList.toggle('hide-arrows')"), "La ficha SEO móvil debe ampliar/restaurar el cartel al pulsar");
+    assert.ok(html.includes("window.location.href = spaHomeUrl"), "La ficha SEO móvil debe conducir a la SPA al deslizar hacia abajo");
     assert.ok(!html.includes("?_p="), "La ficha SEO no debe emitir enlaces legacy con ?_p=");
     assert.ok(!html.includes("<style>"), "La ficha SEO no debe inyectar bloque <style> inline duplicado");
   });

@@ -9,8 +9,15 @@ export const preloadedLinkElements: HTMLLinkElement[] = [];
 export const prefetchedUrls = new Set<string>();
 
 // --- Observer de lazy loading compartido ---
-// Singleton: se crea una sola vez y no se reasigna nunca (solo se 
+// Singleton: se crea una sola vez y no se reasigna nunca (solo se
 // llama a .observe()/.unobserve() sobre él).
+// En móvil usamos 150px (~1 fila de margen con respaldo ThumbHash LQIP) para evitar
+// descargar filas ocultas al paginar rápido sin hacer scroll; en escritorio 500px.
+const lazyRootMargin =
+  typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(max-width: 768px)").matches
+    ? "150px"
+    : "500px";
+
 export const lazyLoadObserver: IntersectionObserver | null =
   typeof IntersectionObserver !== "undefined"
     ? new IntersectionObserver(
@@ -31,7 +38,7 @@ export const lazyLoadObserver: IntersectionObserver | null =
           });
         },
         {
-          rootMargin: "500px",
+          rootMargin: lazyRootMargin,
         }
       )
     : null;
