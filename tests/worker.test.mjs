@@ -938,6 +938,8 @@ describe("cloudflare/worker.js (Edge Optimizer & Proxy Smoke Tests)", () => {
     assert.ok(css.includes(".movie-card"), "Debe contener estilos de tarjeta oficial .movie-card");
     assert.ok(css.includes(".grid-container"), "Debe contener estilos de rejilla .grid-container");
     assert.ok(css.includes(".filter-pill"), "Debe contener estilos de píldora de filtro .filter-pill");
+    assert.ok(css.includes(".brand-text"), "Debe contener estilos de relleno del logotipo .brand-text");
+    assert.ok(css.includes(".brand-dot"), "Debe contener estilos del punto dorado .brand-dot");
     assert.ok(css.includes(".person-card"), "Debe contener estilos de ficha VIP .person-card");
     assert.ok(css.includes(".bio-headline"), "Debe contener estilos de titular biográfico .bio-headline");
     assert.ok(css.includes("25!important"), "Debe contener z-index elevado para botones expand");
@@ -1709,8 +1711,15 @@ describe("cloudflare/worker.js (Edge Optimizer & Proxy Smoke Tests)", () => {
     };
     const movieHtml = renderMovieHtml(animMovie);
     assert.ok(movieHtml.includes("Tom Hanks"));
-    assert.ok(!movieHtml.includes('href="/actor/animacion/"'), "No debe renderizar 'Animación' como actor");
-    assert.ok(!movieHtml.includes('href="/actor/a/"'), "No debe renderizar '(A)' como actor");
+    assert.ok(movieHtml.includes("Animación"), "Debe mostrar 'Animación' como texto plano en Reparto (paridad SPA)");
+    assert.ok(movieHtml.includes("Documental"), "Debe mostrar 'Documental' como texto plano en Reparto (paridad SPA)");
+    assert.ok(!movieHtml.includes('href="/actor/animacion/"'), "No debe renderizar 'Animación' como enlace de actor");
+    assert.ok(!movieHtml.includes('href="/actor/documental/"'), "No debe renderizar 'Documental' como enlace de actor");
+    assert.ok(!movieHtml.includes('href="/actor/a/"'), "No debe renderizar '(A)' como enlace de actor");
+    assert.ok(
+      movieHtml.includes('<span data-template="year"><a href="/?year=1995" class="year-link">1995</a>\u00A0(M)</span>'),
+      "El bloque data-template='year' no debe incluir saltos ni indentación internos (rompe white-space: pre)"
+    );
 
     const movieMd = renderMovieMarkdown(animMovie);
     assert.ok(movieMd.includes("Miniserie"), "Debe detectar miniserie mediante isMiniseriesType SSOT");

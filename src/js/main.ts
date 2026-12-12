@@ -1139,9 +1139,12 @@ export function init(): void {
     mainUnsubscribers.push(appEvents.on("auth:requested", triggerLazyAuth));
   }
 
-  // Si la URL contiene parámetro de modal legal, inicializarlo de inmediato sin esperar al idle timer
-  if (typeof window !== "undefined" && new URLSearchParams(window.location.search).has("legal")) {
-    void import("./components/legalModal.js").then(({ setupLegalModal }) => setupLegalModal());
+  // Si la URL contiene parámetro de modal legal, capturarlo síncronamente ANTES de que
+  // readUrlAndSetState() -> canonicalizeCurrentUrl() limpie la query string.
+  const initialLegalTab =
+    typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("legal") : null;
+  if (initialLegalTab) {
+    void import("./components/legalModal.js").then(({ setupLegalModal }) => setupLegalModal(initialLegalTab));
   }
 
   const idleGen = mainLifecycleGen;

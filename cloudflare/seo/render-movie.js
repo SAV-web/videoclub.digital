@@ -38,7 +38,10 @@ export function renderMovieHtml(movie, options = {}) {
 
   const rawGenres = parseList(movie.genres_list);
   const directors = parseList(movie.directors_list);
-  const actors = parseList(movie.actors_list).filter((a) => !IGNORED_ACTORS_SET.has(a.toLowerCase()));
+  const rawActors = parseList(movie.actors_list).map((a) =>
+    a === '(A)' || a === '(a)' ? 'Animación' : a
+  );
+  const schemaActors = rawActors.filter((a) => !IGNORED_ACTORS_SET.has(a.toLowerCase()));
   const studios = parseList(movie.studios_list);
 
   const canonicalUrl = `${siteOrigin}/titulo/${movie.slug}/`;
@@ -94,7 +97,7 @@ export function renderMovieHtml(movie, options = {}) {
     ...(movie.synopsis ? { description: movie.synopsis } : {}),
     ...(absolutePosterUrl ? { image: absolutePosterUrl } : {}),
     ...(directors.length ? { director: directors.map(name => ({ '@type': 'Person', name })) } : {}),
-    ...(actors.length ? { actor: actors.map(name => ({ '@type': 'Person', name })) } : {}),
+    ...(schemaActors.length ? { actor: schemaActors.map(name => ({ '@type': 'Person', name })) } : {}),
     ...(movie.avg_rating
       ? {
           aggregateRating: {
@@ -236,11 +239,7 @@ ${headHtml}
                 <div class="modal-horizontal-divider"></div>
                 <div class="year-country-line">
                   <div class="year-flag-group">
-                    ${movie.year ? `
-                      <span data-template="year">
-                        <a href="${baseUrl}?year=${movie.year}" class="year-link">${movie.year}</a>${escapeHtml(formatYear(movie.year, movie.year_end, isSeries, '', movie.type).substring(String(movie.year).length))}
-                      </span>
-                    ` : ''}
+                    ${movie.year ? `<span data-template="year"><a href="${baseUrl}?year=${movie.year}" class="year-link">${movie.year}</a>${escapeHtml(formatYear(movie.year, movie.year_end, isSeries, '', movie.type).substring(String(movie.year).length))}</span>` : ''}
                     ${countryCode ? `
                       <a href="${countrySlug ? `${baseUrl}${countrySlug}/` : '#'}" class="country-info" data-template="country-container" style="display:flex; text-decoration:none;" title="${escapeHtml(countryName)}" aria-label="Ver títulos de ${escapeHtml(countryName)} en el videoclub">
                         <span class="country-flag-icon" title="${escapeHtml(countryName)}">
@@ -338,17 +337,19 @@ ${headHtml}
                 </div>
               ` : ''}
 
-              ${actors.length > 0 ? `
+              ${rawActors.length > 0 ? `
                 <div class="detail-item" data-template="actors-container">
                   <span class="detail-label">
                     <svg class="detail-icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><use href="${baseUrl}sprite.svg#icon-cast"></use></svg>
                   </span>
                   <strong class="detail-label-title">Reparto.</strong>
-                  <span class="detail-data" data-template="actors">
-                    ${actors.map((name, i) => `
-                      <a href="${baseUrl}actor/${toSlug(name)}/">${escapeHtml(preserveHyphenatedWords(name))}</a>${i < actors.length - 1 ? ', ' : ''}
-                    `).join('')}
-                  </span>
+                  <span class="detail-data" data-template="actors">${rawActors.map((name, i) => {
+                    const sep = i < rawActors.length - 1 ? ', ' : '';
+                    if (IGNORED_ACTORS_SET.has(name.toLowerCase())) {
+                      return `${escapeHtml(preserveHyphenatedWords(name))}${sep}`;
+                    }
+                    return `<a href="${baseUrl}actor/${toSlug(name)}/">${escapeHtml(preserveHyphenatedWords(name))}</a>${sep}`;
+                  }).join('')}</span>
                 </div>
               ` : ''}
             </div>

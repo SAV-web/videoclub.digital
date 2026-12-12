@@ -56,7 +56,10 @@ export function renderSpaMovieCard(movie, index, siteOrigin, baseUrl = '/') {
 
   const rawGenres = parseList(movie.genres || movie.genres_list);
   const directors = parseList(movie.directors || movie.directors_list);
-  const actors = parseList(movie.actors || movie.actors_list).filter((a) => !IGNORED_ACTORS_SET.has(a.toLowerCase()));
+  const rawActors = parseList(movie.actors || movie.actors_list).map((a) =>
+    a === '(A)' || a === '(a)' ? 'Animación' : a
+  );
+  const clickableActors = rawActors.filter((a) => !IGNORED_ACTORS_SET.has(a.toLowerCase()));
   const studios = parseList(movie.studios_list);
 
   const countryCode = movie.country_code || movie.countries?.code || null;
@@ -92,9 +95,10 @@ export function renderSpaMovieCard(movie, index, siteOrigin, baseUrl = '/') {
   }).join('');
 
   // Reparto frontal resumido (solo texto plano hasta pulsar el botón +)
-  const shortActorsText = actors.length > 0 
-    ? actors.slice(0, 4).join(', ') + (actors.length > 4 ? '...' : '') 
+  const shortActorsText = rawActors.length > 0
+    ? rawActors.slice(0, 4).join(', ') + (rawActors.length > 4 ? '...' : '')
     : 'Reparto no disponible';
+  const canExpandDetails = clickableActors.length > 0 || rawGenres.length > 0;
 
   return `
     <article class="movie-card" data-movie-id="${movie.id}" style="--card-index: ${index};">
@@ -138,9 +142,7 @@ export function renderSpaMovieCard(movie, index, siteOrigin, baseUrl = '/') {
               ${studiosHtml ? `<div class="card-icons-line ${validStudios.length >= 3 ? 'compact' : ''}">${studiosHtml}</div>` : ''}
               <div class="year-country-line">
                 <div class="year-flag-group">
-                  <span data-template="year">
-                    ${movie.year ? `<a href="${baseUrl}?year=${movie.year}" class="year-link" data-year-value="${movie.year}">${movie.year}</a>${escapeHtml(formatYear(movie.year, movie.year_end, isSeries, '', movie.type).substring(String(movie.year).length))}` : ''}
-                  </span>
+                  <span data-template="year">${movie.year ? `<a href="${baseUrl}?year=${movie.year}" class="year-link" data-year-value="${movie.year}">${movie.year}</a>${escapeHtml(formatYear(movie.year, movie.year_end, isSeries, '', movie.type).substring(String(movie.year).length))}` : ''}</span>
                   ${countryCode ? `
                     <a class="country-info" href="${countrySlug ? `${baseUrl}${countrySlug}/` : '#'}" title="${escapeHtml(countryName)}" aria-label="Ver títulos de ${escapeHtml(countryName)}">
                       <span class="country-flag-icon">
@@ -217,11 +219,11 @@ export function renderSpaMovieCard(movie, index, siteOrigin, baseUrl = '/') {
                 <span class="detail-data" data-template="genre"><span>${escapeHtml(preserveHyphenatedWords(rawGenres.join(', ')))}</span></span>
               </div>
             ` : ''}
-            ${actors.length > 0 ? `
+            ${rawActors.length > 0 ? `
               <div class="detail-item" data-template="actors-container">
                 <span class="detail-label" title="Reparto"><svg class="detail-icon" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><use href="${baseUrl}sprite.svg#icon-cast"></use></svg></span>
                 <span class="detail-data" data-template="actors">${escapeHtml(preserveHyphenatedWords(shortActorsText))}</span>
-                <button type="button" class="actors-expand-btn" aria-label="Ver detalles de géneros y reparto">+</button>
+                ${canExpandDetails ? '<button type="button" class="actors-expand-btn" aria-label="Ver detalles de géneros y reparto">+</button>' : ''}
               </div>
             ` : ''}
           </div>
@@ -244,10 +246,10 @@ export function renderSpaMovieCard(movie, index, siteOrigin, baseUrl = '/') {
                 }).join('')}
               </div>
             ` : ''}
-            ${actors.length > 0 ? `
+            ${clickableActors.length > 0 ? `
               <h4>Reparto</h4>
               <div class="actors-list-text">
-                ${actors.map(a => `<a class="actor-list-item" href="${baseUrl}actor/${toSlug(a)}/">${escapeHtml(preserveHyphenatedWords(a))}</a>`).join('')}
+                ${clickableActors.map(a => `<a class="actor-list-item" href="${baseUrl}actor/${toSlug(a)}/">${escapeHtml(preserveHyphenatedWords(a))}</a>`).join('')}
               </div>
             ` : ''}
           </div>

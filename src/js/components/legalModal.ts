@@ -129,20 +129,19 @@ export const openLegalModal = (tabName = "about"): void => {
   });
 };
 
-export function setupLegalModal(): void {
+export function setupLegalModal(initialTab?: string | null): void {
   if (!legalTriggerBound) {
     legalTriggerBound = true;
   }
 
-  if (typeof window !== "undefined") {
-    try {
-      const urlParams = new URLSearchParams(window.location.search);
-      const legalTab = urlParams.get("legal");
-      if (legalTab && ["about", "contact", "legal", "privacy", "cookies"].includes(legalTab.toLowerCase())) {
-        openLegalModal(legalTab.toLowerCase());
-      }
-    } catch {
-      // no-op
+  try {
+    const urlLegalTab =
+      typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("legal") : null;
+    const legalTab = initialTab || urlLegalTab;
+    if (legalTab && ["about", "contact", "legal", "privacy", "cookies"].includes(legalTab.toLowerCase())) {
+      openLegalModal(legalTab.toLowerCase());
     }
+  } catch {
+    // no-op
   }
 }

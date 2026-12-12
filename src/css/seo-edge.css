@@ -30,6 +30,18 @@
   color: var(--color-text-primary);
 }
 
+.brand-text,
+.mark-v {
+  fill: currentColor;
+  font-family: var(--font-title, 'Inter', -apple-system, sans-serif);
+  font-weight: 800;
+}
+
+.brand-dot,
+.mark-dot {
+  fill: #d4a347;
+}
+
 /* Píldora de filtro activo en cabeceras Edge SSR (desacoplada de sidebar.css) */
 .filter-pill {
   display: flex;
