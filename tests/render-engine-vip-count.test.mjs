@@ -348,74 +348,57 @@ describe("RenderEngine & API: Matriz VIP / Personas y Paginación", () => {
   });
 });
 
-describe("RenderEngine & API: Desacoplamiento de Conteo (Pintar Primero → Contar Después)", () => {
-  test("count=false → render inmediato y liberación de estado visual sin esperar al count", async () => {
+describe("RenderEngine & API: Conteo Unificado en Página 1 (PERF-01) y Fallback Defensivo", () => {
+  test("portada limpia página 1 → petición unificada directa con get_count=true y sin llamada secundaria", async () => {
     const supabase = await apiModule.getSupabase();
-
-    let countResolve;
-    const countPromise = new Promise((resolve) => {
-      countResolve = resolve;
-    });
+    let rpcCalls = [];
 
     supabase.from = () => ({
       select: () => ({ in: () => ({ limit: () => Promise.resolve({ data: [], error: null }) }) }),
     });
 
     supabase.rpc = (name, params) => {
-      if (params.get_count === false) {
-        // Respuesta inmediata del catálogo (página completa para activar conteo secundario)
-        return createRpcPromise({
-          data: {
-            total: -1,
-            items: Array.from({ length: constantsModule.CONFIG.DYNAMIC_PAGE_SIZE_LIMIT }, (_, i) => ({
-              id: i + 500,
-              title: `Rápida ${i}`,
-              slug: `rapida-${i}`,
-            })),
-          },
-          error: null,
-        });
-      } else {
-        // Conteo secundario diferido
-        const p = countPromise.then(() => ({
-          data: {
-            total: 1250,
-            items: [],
-          },
-          error: null,
-        }));
-        p.abortSignal = () => p;
-        return p;
-      }
+      rpcCalls.push({ name, params });
+      return createRpcPromise({
+        data: {
+          total: 1250,
+          items: Array.from({ length: constantsModule.CONFIG.DYNAMIC_PAGE_SIZE_LIMIT }, (_, i) => ({
+            id: i + 500,
+            title: `Rápida ${i}`,
+            slug: `rapida-${i}`,
+          })),
+        },
+        error: null,
+      });
     };
 
     stateModule.resetFiltersState();
 
-    // loadAndRenderMovies debe resolver inmediatamente tras pintar el catálogo sin esperar a countPromise
-    const loadPromise = renderEngineModule.loadAndRenderMovies(1);
-    await loadPromise;
+    await renderEngineModule.loadAndRenderMovies(1);
+    await new Promise((r) => setTimeout(r, 20));
 
-    // Verificar que el grid ya está pintado y que is-fetching y aria-busy se retiraron de inmediato
+    assert.equal(rpcCalls.length, 1, "Debe ejecutar exactamente 1 única llamada RPC en portada limpia");
+    assert.equal(rpcCalls[0].params.get_count, true, "Debe solicitar get_count=true en la primera petición");
+    assert.equal(stateModule.getTotalMovies(), 1250, "El total debe quedar resuelto de inmediato");
     assert.equal(gridContainer.children.length > 0, true, "El grid debe contener tarjetas pintadas");
     assert.equal(gridContainer.classList.contains("is-fetching"), false, "is-fetching NO debe estar activo en el grid");
     assert.equal(gridContainer.getAttribute("aria-busy"), "false", "aria-busy debe ser 'false'");
     assert.equal(globalThis.document.body.classList.contains("is-fetching"), false, "body no debe tener is-fetching");
-
-    // Liberamos el conteo en background
-    countResolve();
-    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(paginationContainer.children.length > 0, true, "La paginación debe renderizarse de inmediato");
   });
 
-  test("count posterior → actualización atómica de totales y paginación sin reconstruir el grid", async () => {
+  test("fallback defensivo si una respuesta devuelve total=-1 → petición secundaria ligera (limit=1) actualiza totales sin reconstruir el grid", async () => {
     const supabase = await apiModule.getSupabase();
     let countResolve;
+    let rpcCalls = [];
 
     supabase.from = () => ({
       select: () => ({ in: () => ({ limit: () => Promise.resolve({ data: [], error: null }) }) }),
     });
 
     supabase.rpc = (name, params) => {
-      if (params.get_count === false) {
+      rpcCalls.push({ name, params });
+      if (rpcCalls.length === 1) {
         return createRpcPromise({
           data: {
             total: -1,
@@ -447,28 +430,54 @@ describe("RenderEngine & API: Desacoplamiento de Conteo (Pintar Primero → Cont
 
     await renderEngineModule.loadAndRenderMovies(1);
 
-    // Guardamos referencia al primer elemento de tarjeta antes de que se resuelva el count
     const firstCardBefore = gridContainer.children[0];
     const initialCardsCount = gridContainer.children.length;
 
-    // Estado antes de resolver count: total provisional = -1
     assert.equal(stateModule.getTotalMovies(), -1, "El total inicial es provisional (-1)");
+    assert.equal(rpcCalls.length, 2, "Debe disparar el fallback defensivo de conteo");
+    assert.equal(rpcCalls[1].params.page_limit, 1, "El fallback de conteo debe pedir page_limit=1 para no duplicar 71.9 KB");
 
-    // Disparamos la resolución del conteo secundario
     countResolve();
-
-    // Damos una vuelta al bucle de eventos para procesar el .then del camino secundario
     await new Promise((r) => setTimeout(r, 50));
 
-    // Comprobamos que el total se ha actualizado correctamente en el estado
     assert.equal(stateModule.getTotalMovies(), 840, "El total debe actualizarse a 840");
-
-    // Comprobamos que las tarjetas en el DOM NO se reconstruyeron (cero flicker, misma referencia)
     assert.equal(gridContainer.children.length, initialCardsCount, "El número de tarjetas debe permanecer intacto");
     assert.equal(gridContainer.children[0], firstCardBefore, "La referencia al elemento card debe ser idéntica (cero re-render)");
-
-    // Comprobamos que la paginación se ha dibujado para 840 películas (840 / 42 = 20 páginas)
     assert.equal(paginationContainer.children.length > 0, true, "La paginación debe haberse renderizado tras el count");
+  });
+
+  test("paginación sin filtros en página >= 2 con total conocido → solicita get_count=false y reutiliza total sin llamada secundaria", async () => {
+    const supabase = await apiModule.getSupabase();
+    let rpcCalls = [];
+
+    supabase.from = () => ({
+      select: () => ({ in: () => ({ limit: () => Promise.resolve({ data: [], error: null }) }) }),
+    });
+
+    supabase.rpc = (name, params) => {
+      rpcCalls.push({ name, params });
+      return createRpcPromise({
+        data: {
+          total: -1,
+          items: Array.from({ length: constantsModule.CONFIG.ITEMS_PER_PAGE }, (_, i) => ({
+            id: i + 900,
+            title: `Página 2 #${i}`,
+            slug: `pagina-2-${i}`,
+          })),
+        },
+        error: null,
+      });
+    };
+
+    stateModule.resetFiltersState();
+    stateModule.setTotalMovies(1250);
+
+    await renderEngineModule.loadAndRenderMovies(2);
+    await new Promise((r) => setTimeout(r, 20));
+
+    assert.equal(rpcCalls.length, 1, "No debe hacer segunda llamada RPC al paginar con total conocido");
+    assert.equal(rpcCalls[0].params.get_count, false, "Página >= 2 sin filtros y con total conocido debe usar get_count=false");
+    assert.equal(stateModule.getTotalMovies(), 1250, "Debe conservar el total conocido");
   });
 
   test("con filtros activos → petición unificada directa con get_count=true y sin llamada secundaria", async () => {
@@ -564,13 +573,15 @@ describe("RenderEngine & API: Concurrencia, In-Flight y AbortSignal", () => {
   test("navegación mientras count está pendiente: descarta el resultado del count abortado y no muta el nuevo estado", async () => {
     const supabase = await apiModule.getSupabase();
     let countResolve;
+    let callIdx = 0;
 
     supabase.from = () => ({
       select: () => ({ in: () => ({ limit: () => Promise.resolve({ data: [], error: null }) }) }),
     });
 
-    supabase.rpc = (name, params) => {
-      if (params.get_count === false) {
+    supabase.rpc = () => {
+      callIdx++;
+      if (callIdx === 1) {
         return createRpcPromise({
           data: {
             total: -1,

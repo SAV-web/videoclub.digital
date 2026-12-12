@@ -10,8 +10,7 @@
 // =================================================================
 
 import { appEvents, updateUserDataForMovie, getUserDataForMovie } from "../../state.js";
-import { saveLocalEntryWithMovie } from "../../localStore.js";
-import { scheduleSync } from "../../syncManager.js";
+import { saveLocalEntryWithMovieLazy, scheduleSyncLazy } from "../../localSyncBridge.js";
 import { showToast } from "../../ui.js";
 import { triggerHapticFeedback } from "../../utils.js";
 import { normalizeMovieId } from "../../contracts.js";
@@ -187,12 +186,12 @@ export async function executeRevertAction(
 
   // 4. Persistencia Local-First garantizada
   const movieData = snapshot.movieData || (card?.movieData as MappedMovie) || null;
-  await saveLocalEntryWithMovie(normId, restoredState, movieData);
+  await saveLocalEntryWithMovieLazy(normId, restoredState, movieData);
   triggerHapticFeedback("success");
   showToast("Cambio revertido", "info");
 
   // 5. Sincronización en background con Supabase
-  scheduleSync(200);
+  scheduleSyncLazy(200);
 }
 
 /**

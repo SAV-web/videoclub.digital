@@ -7,7 +7,7 @@
 // RESPONSABILIDAD: Gestión del renderizado y API pública de tarjeta.
 // =================================================================
 
-import { CONFIG, CSS_CLASSES, ICONS } from "../../constants.js";
+import { CSS_CLASSES, ICONS } from "../../constants.js";
 import { createElement, yieldToMain } from "../../utils.js";
 import { hasActiveMeaningfulFilters } from "../../state.js";
 
@@ -183,8 +183,11 @@ export function renderSkeletons(container: HTMLElement | null, pagContainer: HTM
 
   cleanupLazyImages(container);
 
+  // PERF-12: Dimensionar skeletons al primer pantallazo real (6-9 en móvil, 12-21 en escritorio)
+  // en lugar de animar 42-72 nodos efímeros fuera del viewport.
   const isWallMode = document.body.classList.contains(CSS_CLASSES.ROTATION_DISABLED);
-  const count = isWallMode ? CONFIG.WALL_MODE_ITEMS_PER_PAGE : CONFIG.ITEMS_PER_PAGE;
+  const isMobile = typeof window !== "undefined" && window.innerWidth <= 768;
+  const count = isMobile ? (isWallMode ? 9 : 6) : (isWallMode ? 21 : 12);
 
   const frag = document.createDocumentFragment();
   for (let i = 0; i < count; i++) {

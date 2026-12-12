@@ -1,8 +1,7 @@
 import { CONFIG, CSS_CLASSES, SELECTORS, IGNORED_ACTORS_SET } from "../../constants.js";
 import { formatRuntime, createElement, triggerHapticFeedback, renderCountryFlag, renderStudioIcons, setupExternalLink, getPosterUrl, applyLengthBasedClass, buildFilterUrl } from "../../utils.js";
 import { getUserDataForMovie, updateUserDataForMovie, appEvents } from "../../state.js";
-import { saveLocalEntryWithMovie } from "../../localStore.js";
-import { scheduleSync } from "../../syncManager.js";
+import { saveLocalEntryWithMovieLazy, scheduleSyncLazy } from "../../localSyncBridge.js";
 import { showToast, areInteractionsLocked } from "../../ui.js";
 import { handleRatingClick, updateRatingUI, setupCardRatings, resolveRatingMutationOnWatchlist } from "../rating.js";
 import { normalizeMovieId } from "../../contracts.js";
@@ -301,11 +300,11 @@ export async function toggleWatchlist(movieId: number, btn: HTMLElement, card: M
   showRevertButtonForMovie(movieId);
 
   // 2. Persistencia local inmediata (Local-First: nunca falla, nunca hace rollback)
-  await saveLocalEntryWithMovie(movieId, newState, card.movieData as MappedMovie);
+  await saveLocalEntryWithMovieLazy(movieId, newState, card.movieData as MappedMovie);
   triggerHapticFeedback("success");
 
   // 3. Sincronización en segundo plano hacia Supabase
-  scheduleSync(200);
+  scheduleSyncLazy(200);
 }
 
 export function handleCardClick(this: MovieCardElement | void, event: MouseEvent): void {
@@ -605,8 +604,9 @@ export function populateCard(card: MovieCardElement, movie: MappedMovie, index: 
     img.removeAttribute("fetchpriority");
   }
 
-  // Las tarjetas visibles iniciales usan loading="eager" y src directo como en SEO
-  const priorityCount = isMobileViewport() ? 6 : (CONFIG.CARD_BATCH_SIZE || 12);
+  // PERF-10: Limitar loading="eager" a la primera fila real encima del pliegue (2 móvil / 4 escritorio)
+  // para evitar que 6-12 descargas simultáneas compitan con el cartel LCP (index === 0).
+  const priorityCount = isMobileViewport() ? 2 : 4;
   const isPriority = index < priorityCount;
   img.loading = isPriority ? "eager" : "lazy";
 
@@ -616,6 +616,7 @@ export function populateCard(card: MovieCardElement, movie: MappedMovie, index: 
     lazyLoadObserver.observe(img);
   } else {
     const handleLoad = () => {
+      img.classList.remove(CSS_CLASSES.LAZY_LQIP);
       img.classList.add(CSS_CLASSES.LOADED);
       img.onload = null;
       img.onerror = null;
@@ -623,8 +624,8 @@ export function populateCard(card: MovieCardElement, movie: MappedMovie, index: 
     img.onload = handleLoad;
     img.onerror = handleLoad;
     img.src = posterUrl;
-    if (img.complete) {
-      requestAnimationFrame(handleLoad);
+    if (img.complete && img.naturalWidth > 0) {
+      handleLoad();
     }
   }
 
@@ -847,7 +848,37 @@ function populateMovieBack(back: HTMLElement, movie: MappedMovie): void {
 }
 
 export function applyLqipImage(img: HTMLImageElement, thumbhashSrc: string | null | undefined, fullUrl: string): void {
-  // 1. Uniformidad visual LQIP: background-image con ThumbHash inmediato
+  const handleLoad = () => {
+    img.classList.remove(CSS_CLASSES.LAZY_LQIP);
+    img.classList.add(CSS_CLASSES.LOADED);
+    img.onload = null;
+    img.onerror = null;
+  };
+
+  const handleError = () => {
+    img.src = `${CONFIG.PROFILE_BASE_URL}collection_default.webp`;
+    img.classList.remove(CSS_CLASSES.LAZY_LQIP);
+    img.classList.add(CSS_CLASSES.LOADED);
+    img.onload = null;
+    img.onerror = null;
+  };
+
+  img.onload = handleLoad;
+  img.onerror = handleError;
+
+  // Asignación directa de src: el navegador utiliza inmediatamente sus atributos nativos
+  // (fetchpriority="high", loading="eager", decoding="async") sin intermediarios new Image().
+  img.src = fullUrl;
+
+  // PERF-10: Si la imagen ya está decodificada en la caché RAM del navegador (p. ej. al abrir
+  // el modal de una tarjeta ya visible), pintarla nítida en 0 ms sin pasar por blur(10px).
+  if (img.complete && img.naturalWidth > 0) {
+    img.style.backgroundImage = "";
+    handleLoad();
+    return;
+  }
+
+  // Uniformidad visual LQIP: background-image con ThumbHash inmediato mientras descarga
   if (thumbhashSrc) {
     img.style.backgroundImage = `url('${thumbhashSrc}')`;
     img.style.backgroundSize = "cover";
@@ -859,30 +890,6 @@ export function applyLqipImage(img: HTMLImageElement, thumbhashSrc: string | nul
   }
 
   img.classList.remove(CSS_CLASSES.LOADED);
-
-  const handleLoad = () => {
-    img.classList.add(CSS_CLASSES.LOADED);
-    img.onload = null;
-    img.onerror = null;
-  };
-
-  const handleError = () => {
-    img.src = `${CONFIG.PROFILE_BASE_URL}collection_default.webp`;
-    img.classList.add(CSS_CLASSES.LOADED);
-    img.onload = null;
-    img.onerror = null;
-  };
-
-  img.onload = handleLoad;
-  img.onerror = handleError;
-
-  // 2. Asignación directa de src: el navegador utiliza inmediatamente sus atributos nativos
-  // (fetchpriority="high", loading="eager", decoding="async") sin intermediarios new Image().
-  img.src = fullUrl;
-
-  if (img.complete) {
-    requestAnimationFrame(handleLoad);
-  }
 }
 
 /**

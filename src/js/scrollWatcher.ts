@@ -22,6 +22,19 @@ let isScrollingActive = false;
 let scrollRafId: number | null = null;
 let scrollLifecycleGen = 0;
 let isScrollWatcherActive = false;
+let cachedDocHeight = 0;
+let cachedInnerWidth = 0;
+let cachedInnerHeight = 0;
+let docResizeObserver: ResizeObserver | null = null;
+
+function refreshViewportMetrics(): void {
+  if (typeof window === "undefined") return;
+  cachedInnerWidth = window.innerWidth;
+  cachedInnerHeight = window.innerHeight;
+  if (typeof document !== "undefined" && document.documentElement) {
+    cachedDocHeight = document.documentElement.scrollHeight;
+  }
+}
 
 /**
  * Manejador principal de scroll pasivo y desacoplado del hilo principal.
@@ -54,8 +67,9 @@ function handleGlobalScroll(): void {
     saveCurrentScrollPosition();
 
     // Prefetch Predictivo: Si el usuario se detiene (mira) cerca del final (>70%)
-    const scrollPos = window.scrollY + window.innerHeight;
-    const docHeight = document.documentElement.scrollHeight;
+    const viewportHeight = cachedInnerHeight || window.innerHeight;
+    const docHeight = cachedDocHeight || document.documentElement.scrollHeight;
+    const scrollPos = window.scrollY + viewportHeight;
 
     if (docHeight > 0 && scrollPos / docHeight > 0.7) {
       prefetchNextPage(getCurrentPage(), getTotalMovies(), getActiveFilters());
@@ -69,13 +83,15 @@ function handleGlobalScroll(): void {
       isTicking = false;
       if (currentGen !== scrollLifecycleGen) return;
       const currentScrollY = Math.max(0, window.scrollY);
-      const docHeight = document.documentElement.scrollHeight;
-      const vHeight = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+      const viewportWidth = cachedInnerWidth || window.innerWidth;
+      const viewportHeight = cachedInnerHeight || window.innerHeight;
+      const docHeight = cachedDocHeight || document.documentElement.scrollHeight;
+      const vHeight = window.visualViewport ? window.visualViewport.height : viewportHeight;
 
-      const isMobileLayout = window.innerWidth <= 768 || window.innerHeight <= 500;
+      const isMobileLayout = viewportWidth <= 768 || viewportHeight <= 500;
       const isSearchActive = document.activeElement === dom.searchInput;
-      const isKeyboardOpen = vHeight < (window.innerHeight * 0.9);
-      const isAtBottom = (window.innerHeight + currentScrollY) >= (docHeight - 50);
+      const isKeyboardOpen = vHeight < (viewportHeight * 0.9);
+      const isAtBottom = (viewportHeight + currentScrollY) >= (docHeight - 50);
       const isSearchFocused = dom.mainHeader?.classList.contains("is-search-focused");
 
       dom.mainHeader?.classList.toggle(CSS_CLASSES.IS_SCROLLED, currentScrollY > 20);
@@ -119,9 +135,15 @@ export function initScrollWatcher(): () => void {
   if (typeof window === "undefined") return () => {};
 
   lastScrollY = Math.max(0, window.scrollY);
+  refreshViewportMetrics();
 
   if (!isScrollWatcherActive) {
     window.addEventListener("scroll", handleGlobalScroll, { passive: true });
+    window.addEventListener("resize", refreshViewportMetrics, { passive: true });
+    if (typeof ResizeObserver === "function" && typeof document !== "undefined" && document.documentElement) {
+      docResizeObserver = new ResizeObserver(refreshViewportMetrics);
+      docResizeObserver.observe(document.documentElement);
+    }
     isScrollWatcherActive = true;
   }
 
@@ -136,7 +158,13 @@ export function disposeScrollWatcher(): void {
 
   if (typeof window !== "undefined" && isScrollWatcherActive) {
     window.removeEventListener("scroll", handleGlobalScroll);
+    window.removeEventListener("resize", refreshViewportMetrics);
     isScrollWatcherActive = false;
+  }
+
+  if (docResizeObserver) {
+    docResizeObserver.disconnect();
+    docResizeObserver = null;
   }
 
   if (scrollIdleTimer) {

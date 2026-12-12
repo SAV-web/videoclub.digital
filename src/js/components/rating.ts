@@ -9,8 +9,7 @@
 // =================================================================
 
 import { getUserDataForMovie, updateUserDataForMovie, appEvents } from "../state.js";
-import { saveLocalEntryWithMovie } from "../localStore.js";
-import { scheduleSync } from "../syncManager.js";
+import { saveLocalEntryWithMovieLazy, scheduleSyncLazy } from "../localSyncBridge.js";
 import { CSS_CLASSES } from "../constants.js";
 import { showToast } from "../ui.js";
 import { triggerHapticFeedback, formatVotesUnified, setupExternalLink } from "../utils.js";
@@ -336,11 +335,11 @@ async function setRating(movieId: number, value: number | null, card: MovieCardE
   showRevertButtonForMovie(movieId);
 
   // 2. Persistencia local inmediata (Local-First: nunca falla, nunca hace rollback)
-  await saveLocalEntryWithMovie(movieId, newState, (card?.movieData as MappedMovie) || null);
+  await saveLocalEntryWithMovieLazy(movieId, newState, (card?.movieData as MappedMovie) || null);
   if (value !== null) triggerHapticFeedback("success");
 
   // 3. Sincronización en segundo plano hacia Supabase
-  scheduleSync(200);
+  scheduleSyncLazy(200);
 }
 
 function triggerRatingAnimation(card: MovieCardElement, newRating: number | null, fallbackEl?: HTMLElement): void {

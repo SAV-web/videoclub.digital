@@ -381,7 +381,7 @@ async function handleRpcCatalogProxy(request, url, { supabaseUrl, supabaseAnonKe
       status: 200,
       headers: {
         "Content-Type": "application/json; charset=utf-8",
-        "Cache-Control": "public, max-age=0, s-maxage=21600, stale-while-revalidate=86400",
+        "Cache-Control": "public, max-age=300, s-maxage=21600, stale-while-revalidate=86400",
         "X-Edge-Cache": "MISS",
         "Access-Control-Allow-Origin": "*"
       }
@@ -496,6 +496,183 @@ async function handlePublicSuggestionRpcProxy(request, url, rpcName, { supabaseU
   errHeaders.set("Access-Control-Allow-Origin", "*");
   errHeaders.set("Cache-Control", "no-store, no-cache");
   return new Response(upstream.body, { status: upstream.status, headers: errHeaders });
+}
+
+async function handlePersonCollaboratorsProxy(request, url, { supabaseUrl, supabaseAnonKey }, ctx) {
+  if (request.method === "OPTIONS") {
+    return new Response(null, {
+      status: 204,
+      headers: {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Accept",
+        "Access-Control-Max-Age": "86400"
+      }
+    });
+  }
+
+  if (request.method !== "POST") {
+    return new Response(JSON.stringify({ error: "Method not allowed" }), {
+      status: 405,
+      headers: { "Content-Type": "application/json", "Allow": "POST, OPTIONS", "Access-Control-Allow-Origin": "*" }
+    });
+  }
+
+  if (!supabaseUrl || !supabaseAnonKey) {
+    return new Response(JSON.stringify({ error: "Missing Supabase configuration in worker environment" }), {
+      status: 500,
+      headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" }
+    });
+  }
+
+  const bodyText = await request.text();
+  if (bodyText.length > 512) {
+    return new Response(JSON.stringify({ error: "Payload too large" }), {
+      status: 413,
+      headers: { "Content-Type": "application/json", "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*" }
+    });
+  }
+
+  let parsed = {};
+  try {
+    parsed = bodyText ? JSON.parse(bodyText) : {};
+  } catch (_) {}
+
+  const pRole = typeof parsed?.p_role === "string" ? parsed.p_role.trim().toLowerCase() : "";
+  const pName = typeof parsed?.p_name === "string" ? parsed.p_name.trim() : "";
+  if ((pRole !== "director" && pRole !== "actor") || pName.length === 0 || pName.length > 100) {
+    return new Response(JSON.stringify({ directors: [], actors: [] }), {
+      status: 200,
+      headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=300", "Access-Control-Allow-Origin": "*" }
+    });
+  }
+
+  const cache = caches.default;
+  const cacheKeyUrl = new URL("/_edge_cache/rpc/get_person_collaborators", url.origin);
+  cacheKeyUrl.searchParams.set("r", pRole);
+  cacheKeyUrl.searchParams.set("n", pName.toLowerCase());
+  const cacheKey = new Request(cacheKeyUrl.toString(), { method: "GET" });
+
+  const cached = await cache.match(cacheKey);
+  if (cached) {
+    const hitHeaders = new Headers(cached.headers);
+    hitHeaders.set("X-Edge-Cache", "HIT");
+    hitHeaders.set("Access-Control-Allow-Origin", "*");
+    return new Response(cached.body, { status: cached.status, statusText: cached.statusText, headers: hitHeaders });
+  }
+
+  const upstream = await fetch(`${supabaseUrl}/rest/v1/rpc/get_person_collaborators`, {
+    method: "POST",
+    headers: createSupabaseHeaders(supabaseAnonKey, true),
+    body: JSON.stringify({ p_role: pRole, p_name: pName })
+  });
+
+  if (upstream.ok) {
+    const upstreamBody = await upstream.text();
+    const responseToClient = new Response(upstreamBody, {
+      status: 200,
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "public, max-age=300, s-maxage=21600, stale-while-revalidate=86400",
+        "X-Edge-Cache": "MISS",
+        "X-Content-Type-Options": "nosniff",
+        "Access-Control-Allow-Origin": "*"
+      }
+    });
+    ctx?.waitUntil?.(cache.put(cacheKey, responseToClient.clone()));
+    return responseToClient;
+  }
+
+  const errHeaders = new Headers(upstream.headers);
+  errHeaders.set("Access-Control-Allow-Origin", "*");
+  errHeaders.set("Cache-Control", "no-store, no-cache");
+  return new Response(upstream.body, { status: upstream.status, headers: errHeaders });
+}
+
+async function handleVipSlugsProxy(request, url, { supabaseUrl, supabaseAnonKey }, ctx) {
+  if (request.method === "OPTIONS") {
+    return new Response(null, {
+      status: 204,
+      headers: {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, OPTIONS",
+        "Access-Control-Allow-Headers": "Accept",
+        "Access-Control-Max-Age": "86400"
+      }
+    });
+  }
+
+  if (request.method !== "GET") {
+    return new Response(JSON.stringify({ error: "Method not allowed" }), {
+      status: 405,
+      headers: { "Content-Type": "application/json", "Allow": "GET, OPTIONS", "Access-Control-Allow-Origin": "*" }
+    });
+  }
+
+  if (!supabaseUrl || !supabaseAnonKey) {
+    return new Response(JSON.stringify({ error: "Missing Supabase configuration in worker environment" }), {
+      status: 500,
+      headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" }
+    });
+  }
+
+  const cache = caches.default;
+  const cacheKey = new Request(new URL("/_edge_cache/rest/vip-slugs", url.origin).toString(), { method: "GET" });
+  const cached = await cache.match(cacheKey);
+  if (cached) {
+    const hitHeaders = new Headers(cached.headers);
+    hitHeaders.set("X-Edge-Cache", "HIT");
+    hitHeaders.set("Access-Control-Allow-Origin", "*");
+    return new Response(cached.body, { status: cached.status, statusText: cached.statusText, headers: hitHeaders });
+  }
+
+  const PAGE_SIZE = 1000;
+  const MAX_PAGES = 10;
+  const slugs = [];
+  const seen = new Set();
+
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const from = page * PAGE_SIZE;
+    const to = from + PAGE_SIZE - 1;
+    const headers = createSupabaseHeaders(supabaseAnonKey);
+    headers["Range"] = `${from}-${to}`;
+    headers["Range-Unit"] = "items";
+
+    const upstream = await fetch(
+      `${supabaseUrl}/rest/v1/people?select=slug&vip=neq.0&slug=not.is.null`,
+      { method: "GET", headers }
+    );
+    if (!upstream.ok) {
+      return new Response(JSON.stringify({ error: "Upstream error" }), {
+        status: upstream.status,
+        headers: { "Content-Type": "application/json", "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*" }
+      });
+    }
+    const rows = await upstream.json();
+    if (!Array.isArray(rows) || rows.length === 0) break;
+
+    for (const row of rows) {
+      const clean = typeof row?.slug === "string" ? row.slug.trim().toLowerCase() : "";
+      if (clean && !seen.has(clean)) {
+        seen.add(clean);
+        slugs.push(clean);
+      }
+    }
+    if (rows.length < PAGE_SIZE) break;
+  }
+
+  const responseToClient = new Response(JSON.stringify(slugs), {
+    status: 200,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "public, max-age=3600, s-maxage=21600, stale-while-revalidate=86400",
+      "X-Edge-Cache": "MISS",
+      "X-Content-Type-Options": "nosniff",
+      "Access-Control-Allow-Origin": "*"
+    }
+  });
+  ctx?.waitUntil?.(cache.put(cacheKey, responseToClient.clone()));
+  return responseToClient;
 }
 
 async function handlePublicRestProxy(request, url, table, { supabaseUrl, supabaseAnonKey }, ctx) {
@@ -929,11 +1106,17 @@ export default {
     if (url.pathname === "/api/rpc/search_movies_offset") {
       return handleRpcCatalogProxy(request, url, envCfg, ctx);
     }
+    if (url.pathname === "/api/rpc/get_person_collaborators") {
+      return handlePersonCollaboratorsProxy(request, url, envCfg, ctx);
+    }
     if (url.pathname.startsWith("/api/rpc/")) {
       const rpcName = url.pathname.slice("/api/rpc/".length);
       if (PUBLIC_SUGGESTION_RPCS.has(rpcName)) {
         return handlePublicSuggestionRpcProxy(request, url, rpcName, envCfg, ctx);
       }
+    }
+    if (url.pathname === "/api/rest/vip-slugs") {
+      return handleVipSlugsProxy(request, url, envCfg, ctx);
     }
     if (url.pathname.startsWith("/api/rest/")) {
       const table = url.pathname.slice("/api/rest/".length);

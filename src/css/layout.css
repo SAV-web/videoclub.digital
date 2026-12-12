@@ -234,6 +234,12 @@ html:not(.dark-mode) .landing-hero-title {
   }
 }
 
+/* PERF-11: Pausar las 6 capas GPU del carrusel hero cuando está oculto o fuera de pantalla */
+.landing-hero:is(.is-scrolled-away, [hidden]) .landing-hero-description {
+  animation-play-state: paused;
+  will-change: auto;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .landing-hero-description {
     animation: none;

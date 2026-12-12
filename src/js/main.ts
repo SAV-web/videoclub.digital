@@ -21,8 +21,12 @@ import { prepareVipPersonCombine } from "./vipPerson.js";
 import { signOutCurrentUser, onAuthStateChange, hasStoredAuthSessionOrHash } from "./authSession.js";
 
 import { getAppBasePath } from "./contracts.js";
-import { getAllLocalEntries, clearLocalStore } from "./localStore.js";
-import { mergeOnLogin, initSyncListeners, scheduleSync } from "./syncManager.js";
+import {
+  hasLocalEntriesHint,
+  markHasLocalEntriesHint,
+  clearLocalEntriesHint,
+  scheduleSyncIfActive,
+} from "./localSyncBridge.js";
 import {
   dom,
   updateTypeFilterUI,
@@ -128,7 +132,7 @@ async function handleMediaTypeToggle(event: Event): Promise<void> {
   setMediaType(nextType);
   updateTypeFilterUI(nextType);
   updateMobileStatusBar();
-  await loadAndRenderMovies(1);
+  await loadAndRenderMovies(1, { allowViewCache: true });
 }
 
 async function handleSearchInput(): Promise<void> {
@@ -409,7 +413,7 @@ function setupHeaderListeners(): void {
       } catch (e) {}
       updateSortUI(sortVal);
       updateMobileStatusBar();
-      await loadAndRenderMovies(1);
+      await loadAndRenderMovies(1, { allowViewCache: true });
     };
 
     const onDocumentClick = (e: MouseEvent) => {
@@ -793,7 +797,9 @@ function setupAuthSystem(): void {
 
 
     // Sincronización Local-First (Merge on Login): fusiona catálogo remoto con el local
+    markHasLocalEntriesHint();
     try {
+      const { mergeOnLogin } = await import("./syncManager.js");
       await mergeOnLogin(user.id);
     } catch (err) {
       if (import.meta.env.DEV) console.error("Error al sincronizar catálogo del usuario:", err);
@@ -810,7 +816,8 @@ function setupAuthSystem(): void {
       userAvatarInitials.title = "";
     }
     clearUserMovieData();
-    clearLocalStore().catch(() => {});
+    clearLocalEntriesHint();
+    void import("./localStore.js").then(({ clearLocalStore }) => clearLocalStore()).catch(() => {});
     clearAppBadge();
     appEvents.emit("userDataUpdated");
   }
@@ -932,22 +939,17 @@ export function init(): void {
     window.history.scrollRestoration = "manual";
   }
 
-  let uiRevealed = false;
-  const revealUI = () => {
-    if (uiRevealed) return;
-    uiRevealed = true;
-    requestAnimationFrame(() => {
-      document.querySelectorAll("[data-loading]").forEach(el => {
-        el.removeAttribute("data-loading");
-      });
+  // PERF-12: Revelar el cromado en el primer rAF sin esperar 150 ms a document.fonts.ready
+  // (Inter Fallback con métricas exactas + font-display: swap ya garantiza CLS = 0).
+  const revealLoadingElements = () => {
+    document.querySelectorAll("[data-loading]").forEach((el) => {
+      el.removeAttribute("data-loading");
     });
   };
-
-  if (typeof document !== "undefined" && "fonts" in document && document.fonts?.ready) {
-    document.fonts.ready.then(revealUI).catch(revealUI);
-    setTimeout(revealUI, 150);
+  if (typeof requestAnimationFrame === "function") {
+    requestAnimationFrame(revealLoadingElements);
   } else {
-    revealUI();
+    revealLoadingElements();
   }
 
 
@@ -956,16 +958,29 @@ export function init(): void {
     document.body.classList.add(CSS_CLASSES.ROTATION_DISABLED);
   }
 
-  // Hidratación inmediata Local-First desde IndexedDB (0 ms de latencia inicial)
-  getAllLocalEntries().then(localEntries => {
-    if (Object.keys(localEntries).length > 0) {
-      setUserMovieData(localEntries);
-    }
-  }).catch(() => {});
+  // PERF-05: Hidratación Local-First y listeners de sync solo si existe sesión o datos locales,
+  // evitando abrir IndexedDB y cargar localStore/syncManager en visitantes anónimos en frío.
+  const bootGen = mainLifecycleGen;
+  if (hasStoredAuthSessionOrHash() || hasLocalEntriesHint()) {
+    void import("./localStore.js")
+      .then(({ getAllLocalEntries }) => getAllLocalEntries())
+      .then((localEntries) => {
+        if (bootGen !== mainLifecycleGen) return;
+        if (Object.keys(localEntries).length > 0) {
+          markHasLocalEntriesHint();
+          setUserMovieData(localEntries);
+        }
+      })
+      .catch(() => {});
 
-  // Registrar listeners de sincronización de fondo (online, visibilitychange)
-  const cleanupSync = initSyncListeners();
-  mainUnsubscribers.push(cleanupSync);
+    void import("./syncManager.js")
+      .then(({ initSyncListeners }) => {
+        if (bootGen !== mainLifecycleGen) return;
+        const cleanupSync = initSyncListeners();
+        mainUnsubscribers.push(cleanupSync);
+      })
+      .catch(() => {});
+  }
 
   if ("serviceWorker" in navigator) {
     if (import.meta.env.DEV) {
@@ -1106,11 +1121,20 @@ export function init(): void {
 
   const loginBtn = document.getElementById("login-button");
   if (loginBtn) {
+    const prewarmAuthModal = () => {
+      void import("./components/authModal.js").then(({ setupAuthModal }) => setupAuthModal());
+    };
     const onLoginBtnClick = () => {
       void import("./components/authModal.js").then(({ openAuthModal }) => openAuthModal());
     };
+    loginBtn.addEventListener("pointerenter", prewarmAuthModal, { once: true });
+    loginBtn.addEventListener("focus", prewarmAuthModal, { once: true });
     loginBtn.addEventListener("click", onLoginBtnClick);
-    mainUnsubscribers.push(() => loginBtn.removeEventListener("click", onLoginBtnClick));
+    mainUnsubscribers.push(() => {
+      loginBtn.removeEventListener("pointerenter", prewarmAuthModal);
+      loginBtn.removeEventListener("focus", prewarmAuthModal);
+      loginBtn.removeEventListener("click", onLoginBtnClick);
+    });
   }
 
   const footerEl = document.querySelector(".site-footer");
@@ -1153,7 +1177,6 @@ export function init(): void {
       if (idleGen !== mainLifecycleGen) return;
       loadSidebar();
       void import("./components/modal.js");
-      void import("./components/authModal.js").then(({ setupAuthModal }) => setupAuthModal());
       if (document.body.classList.contains("user-logged-in") || hasStoredAuthSessionOrHash()) {
         void import("./components/profile.js");
       }
@@ -1168,7 +1191,7 @@ export function init(): void {
   // Sincronizar datos de usuario al recuperar el foco de la pestaña
   const handleMainVisibilityChange = () => {
     if (document.visibilityState === "visible") {
-      scheduleSync(300);
+      scheduleSyncIfActive(300);
     }
   };
 

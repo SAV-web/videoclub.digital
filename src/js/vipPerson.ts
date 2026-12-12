@@ -1,8 +1,9 @@
 import { LRUCache } from "lru-cache";
 import { toSlug } from "../shared/slugs.js";
-import { CONFIG, IGNORED_ACTORS_SET } from "./constants.js";
+import { IGNORED_ACTORS_SET } from "./constants.js";
 import { canCombinePersonFilter, getOrderedActivePeople } from "./contracts.js";
 import { appEvents } from "./state.js";
+import { runWhenIdle } from "./utils.js";
 import type { ActiveFilters, MappedMovie, PersonDetails } from "./types.js";
 
 let vipSlugsCache: Set<string> | null = null;
@@ -124,13 +125,58 @@ export function ensureFullCollaborators(
   if (entry.fetching) return entry.fetching;
 
   entry.fetching = (async () => {
-    const PAGE_LIMIT = 100;
-    const MAX_FETCH_OFFSET = 500;
-    let offset = Math.max(0, startOffset);
-    let knownTotal = totalMovies;
     let changed = false;
 
     try {
+      // PERF-09: Camino rápido vía RPC ligera cacheada en Cloudflare Edge (~2-15 KB frente a 160-250 KB)
+      if (
+        typeof window !== "undefined" &&
+        typeof window.fetch === "function" &&
+        !/^(localhost|127\.0\.0\.1)$/.test(window.location.hostname)
+      ) {
+        try {
+          const rpcRes = await window.fetch("/api/rpc/get_person_collaborators", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Accept: "application/json" },
+            body: JSON.stringify({ p_role: role, p_name: personName }),
+          });
+          if (rpcRes.ok) {
+            const payload = (await rpcRes.json()) as { directors?: unknown; actors?: unknown } | null;
+            if (payload && Array.isArray(payload.directors) && Array.isArray(payload.actors)) {
+              for (const dirName of payload.directors) {
+                if (typeof dirName !== "string") continue;
+                const slug = toSlug(dirName);
+                if (slug && !entry.directorSlugs.has(slug)) {
+                  entry.directorSlugs.add(slug);
+                  changed = true;
+                }
+              }
+              for (const actorName of payload.actors) {
+                if (typeof actorName !== "string") continue;
+                if (IGNORED_ACTORS_SET.has(actorName.toLowerCase())) continue;
+                const slug = toSlug(actorName);
+                if (slug && !entry.actorSlugs.has(slug)) {
+                  entry.actorSlugs.add(slug);
+                  changed = true;
+                }
+              }
+              entry.complete = true;
+              if (changed) {
+                appEvents.emit("collaborators:loaded");
+              }
+              return;
+            }
+          }
+        } catch {
+          // Fallback transparente al paginado convencional si el proxy Edge no responde
+        }
+      }
+
+      const PAGE_LIMIT = 100;
+      const MAX_FETCH_OFFSET = 500;
+      let offset = Math.max(0, startOffset);
+      let knownTotal = totalMovies;
+
       while (offset < MAX_FETCH_OFFSET) {
         const res = await fetchOffsetRange(offset, PAGE_LIMIT);
         if (!res || res.total < -1 || !Array.isArray(res.items)) break;
@@ -193,6 +239,8 @@ export function hasCollaboratorWithActivePerson(
     : entry.actorSlugs.has(targetSlug);
 }
 
+const VIP_SYNC_SESSION_KEY = "vc_vip_slugs_synced";
+
 async function syncLiveVipSlugsInBackground(): Promise<void> {
   if (liveSyncStarted) return;
   const globalRec = globalThis as unknown as Record<string, unknown>;
@@ -201,56 +249,61 @@ async function syncLiveVipSlugsInBackground(): Promise<void> {
     isTestEnv ||
     typeof window === "undefined" ||
     typeof window.fetch !== "function" ||
-    !CONFIG.SUPABASE_URL ||
-    !CONFIG.SUPABASE_ANON_KEY ||
-    CONFIG.SUPABASE_URL.includes("placeholder")
+    /^(localhost|127\.0\.0\.1)$/.test(window.location.hostname)
   ) {
     return;
   }
 
-  liveSyncStarted = true;
-  const PAGE_SIZE = 1000;
-  let from = 0;
-  let addedAny = false;
-
   try {
-    while (true) {
-      const to = from + PAGE_SIZE - 1;
-      const res = await window.fetch(
-        `${CONFIG.SUPABASE_URL}/rest/v1/people?select=slug&vip=neq.0&slug=not.is.null`,
-        {
-          headers: {
-            apikey: CONFIG.SUPABASE_ANON_KEY,
-            Authorization: `Bearer ${CONFIG.SUPABASE_ANON_KEY}`,
-            Accept: "application/json",
-            Range: `${from}-${to}`,
-            "Range-Unit": "items"
-          }
-        }
-      );
-      if (!res.ok) break;
-      const rows = (await res.json()) as Array<{ slug?: string | null }>;
-      if (!Array.isArray(rows) || rows.length === 0) break;
-
-      if (!vipSlugsCache) vipSlugsCache = new Set<string>();
-      for (const row of rows) {
-        const cleanSlug = typeof row.slug === "string" ? row.slug.trim().toLowerCase() : "";
-        if (cleanSlug && !vipSlugsCache.has(cleanSlug)) {
-          vipSlugsCache.add(cleanSlug);
-          addedAny = true;
-        }
-      }
-
-      if (rows.length < PAGE_SIZE) break;
-      from += PAGE_SIZE;
-    }
-
-    if (addedAny) {
-      appEvents.emit("vipManifest:loaded");
+    if (typeof sessionStorage !== "undefined" && sessionStorage.getItem(VIP_SYNC_SESSION_KEY) === "1") {
+      liveSyncStarted = true;
+      return;
     }
   } catch {
-    // Mantiene el manifiesto estático ya cargado si falla la red
+    // sessionStorage deshabilitado en modo privado estricto
   }
+
+  liveSyncStarted = true;
+
+  // PERF-04: Diferir a idle y enrutar 1 sola petición compacta por Cloudflare Edge Cache
+  // (/api/rest/vip-slugs), eliminando las 3 llamadas directas sin caché a Supabase.
+  runWhenIdle(() => {
+    void (async () => {
+      try {
+        const res = await window.fetch("/api/rest/vip-slugs", {
+          headers: { Accept: "application/json" },
+        });
+        if (!res.ok) return;
+
+        const slugs = (await res.json()) as unknown;
+        if (!Array.isArray(slugs) || slugs.length === 0) return;
+
+        if (!vipSlugsCache) vipSlugsCache = new Set<string>();
+        let addedAny = false;
+        for (const item of slugs) {
+          const cleanSlug = typeof item === "string" ? item.trim().toLowerCase() : "";
+          if (cleanSlug && !vipSlugsCache.has(cleanSlug)) {
+            vipSlugsCache.add(cleanSlug);
+            addedAny = true;
+          }
+        }
+
+        try {
+          if (typeof sessionStorage !== "undefined") {
+            sessionStorage.setItem(VIP_SYNC_SESSION_KEY, "1");
+          }
+        } catch {
+          // Ignorar fallo de cuota/privacidad
+        }
+
+        if (addedAny) {
+          appEvents.emit("vipManifest:loaded");
+        }
+      } catch {
+        // Mantiene el manifiesto estático ya cargado si falla la red
+      }
+    })();
+  }, 1500);
 }
 
 /**

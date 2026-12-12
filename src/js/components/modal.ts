@@ -7,6 +7,7 @@
 //  RESPONSABILIDAD: Orquestación del modal, ciclo de vida y API pública.
 // =================================================================
 
+import "../../css/components/modal.css";
 import {
   openAccessibleModal,
   closeAccessibleModal,

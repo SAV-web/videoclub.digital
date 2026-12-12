@@ -306,7 +306,7 @@ export function renderStudioIcons(
       svg.setAttribute("viewBox", conf.vb || "0 0 24 24");
 
       const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
-      use.setAttribute("href", `#${conf.id}`);
+      use.setAttribute("href", `/sprite.svg#${conf.id}`);
       svg.appendChild(use);
       span.appendChild(svg);
       container.appendChild(span);

@@ -1353,7 +1353,7 @@ describe("cloudflare/worker.js (Edge Optimizer & Proxy Smoke Tests)", () => {
     assert.equal(response.headers.get("X-Edge-Cache"), "MISS");
     assert.equal(
       response.headers.get("Cache-Control"),
-      "public, max-age=0, s-maxage=21600, stale-while-revalidate=86400"
+      "public, max-age=300, s-maxage=21600, stale-while-revalidate=86400"
     );
     assert.equal(response.headers.get("Access-Control-Allow-Origin"), "*");
     assert.equal(fetchCalls.length, initialFetchCalls + 1, "Debe invocar Supabase en Cache MISS");
@@ -1727,6 +1727,112 @@ describe("cloudflare/worker.js (Edge Optimizer & Proxy Smoke Tests)", () => {
     assert.ok(movieMd.includes("Miniserie"), "Debe detectar miniserie mediante isMiniseriesType SSOT");
     assert.ok(movieMd.includes("Tom Hanks"));
     assert.ok(!movieMd.includes("(A)"), "Markdown no debe incluir tokens ignorados en reparto");
+  });
+
+  test("PERF-04: /api/rest/vip-slugs agrega slugs en array plano, cachea MISS -> HIT y rechaza POST (405)", async () => {
+    const prevFetch = globalThis.fetch;
+    let peopleCalls = 0;
+    globalThis.fetch = async (input, init) => {
+      const u = typeof input === "string" ? input : input.url;
+      if (u.includes("/rest/v1/people?select=slug&vip=neq.0&slug=not.is.null")) {
+        peopleCalls++;
+        return new Response(
+          JSON.stringify([
+            { slug: "Christopher-Nolan" },
+            { slug: "clint-eastwood" },
+            { slug: "clint-eastwood" },
+            { slug: null },
+          ]),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return prevFetch(input, init);
+    };
+
+    try {
+      const req1 = new Request("https://videoclub.digital/api/rest/vip-slugs", { method: "GET" });
+      const res1 = await worker.fetch(req1, {}, defaultCtx);
+      assert.equal(res1.status, 200);
+      assert.equal(res1.headers.get("X-Edge-Cache"), "MISS");
+      assert.equal(res1.headers.get("Cache-Control"), "public, max-age=3600, s-maxage=21600, stale-while-revalidate=86400");
+      const data1 = await res1.json();
+      assert.deepEqual(data1, ["christopher-nolan", "clint-eastwood"]);
+      assert.equal(peopleCalls, 1);
+
+      const req2 = new Request("https://videoclub.digital/api/rest/vip-slugs", { method: "GET" });
+      const res2 = await worker.fetch(req2, {}, defaultCtx);
+      assert.equal(res2.status, 200);
+      assert.equal(res2.headers.get("X-Edge-Cache"), "HIT");
+      assert.equal(peopleCalls, 1, "HIT no debe volver a consultar Supabase");
+
+      const reqPost = new Request("https://videoclub.digital/api/rest/vip-slugs", { method: "POST" });
+      const resPost = await worker.fetch(reqPost, {}, defaultCtx);
+      assert.equal(resPost.status, 405);
+    } finally {
+      globalThis.fetch = prevFetch;
+    }
+  });
+
+  test("PERF-09: /api/rpc/get_person_collaborators cachea MISS -> HIT, descarta roles inválidos y aplica tope 413", async () => {
+    const prevFetch = globalThis.fetch;
+    let rpcCalls = 0;
+    globalThis.fetch = async (input, init) => {
+      const u = typeof input === "string" ? input : input.url;
+      if (u.includes("/rest/v1/rpc/get_person_collaborators")) {
+        rpcCalls++;
+        return new Response(
+          JSON.stringify({ directors: ["Quentin Tarantino"], actors: ["Samuel L. Jackson", "John Travolta"] }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return prevFetch(input, init);
+    };
+
+    try {
+      const req1 = new Request("https://videoclub.digital/api/rpc/get_person_collaborators", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ p_role: "actor", p_name: "Samuel L. Jackson" }),
+      });
+      const res1 = await worker.fetch(req1, {}, defaultCtx);
+      assert.equal(res1.status, 200);
+      assert.equal(res1.headers.get("X-Edge-Cache"), "MISS");
+      assert.deepEqual(await res1.json(), {
+        directors: ["Quentin Tarantino"],
+        actors: ["Samuel L. Jackson", "John Travolta"],
+      });
+      assert.equal(rpcCalls, 1);
+
+      const req2 = new Request("https://videoclub.digital/api/rpc/get_person_collaborators", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ p_role: "actor", p_name: "samuel l. jackson" }),
+      });
+      const res2 = await worker.fetch(req2, {}, defaultCtx);
+      assert.equal(res2.status, 200);
+      assert.equal(res2.headers.get("X-Edge-Cache"), "HIT");
+      assert.equal(rpcCalls, 1, "HIT no debe volver a consultar Supabase");
+
+      const reqInvalid = new Request("https://videoclub.digital/api/rpc/get_person_collaborators", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ p_role: "producer", p_name: "Test" }),
+      });
+      const resInvalid = await worker.fetch(reqInvalid, {}, defaultCtx);
+      assert.equal(resInvalid.status, 200);
+      assert.deepEqual(await resInvalid.json(), { directors: [], actors: [] });
+      assert.equal(rpcCalls, 1, "Rol inválido no debe llegar a Supabase");
+
+      const reqLarge = new Request("https://videoclub.digital/api/rpc/get_person_collaborators", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "x".repeat(600),
+      });
+      const resLarge = await worker.fetch(reqLarge, {}, defaultCtx);
+      assert.equal(resLarge.status, 413);
+    } finally {
+      globalThis.fetch = prevFetch;
+    }
   });
 
   test("seo-types.js: todos los exports están definidos (sin imports rotos en Vite SSR)", () => {

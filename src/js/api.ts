@@ -30,13 +30,41 @@ import {
   shapeRawMovieRow,
   shapeAndMapRawMovieRow,
 } from "./apiCache.js";
-import {
-  invalidateMyListQueryCache,
-  getLocalMyListResponse,
-  revalidateMyListInBackground,
-  scheduleMyListBackgroundRevalidation,
-  fetchMyListMovies,
-} from "./myListApi.js";
+
+// PERF-05: Carga diferida de myListApi.ts (y su árbol localStore/syncManager) fuera del bundle crítico inicial
+let myListApiPromise: Promise<typeof import("./myListApi.js")> | null = null;
+function loadMyListApi(): Promise<typeof import("./myListApi.js")> {
+  if (!myListApiPromise) {
+    myListApiPromise = import("./myListApi.js");
+  }
+  return myListApiPromise;
+}
+
+export function invalidateMyListQueryCache(): void {
+  if (myListApiPromise) {
+    void myListApiPromise.then((m) => m.invalidateMyListQueryCache());
+  }
+}
+
+export async function getLocalMyListResponse(
+  ...args: Parameters<typeof import("./myListApi.js")["getLocalMyListResponse"]>
+): ReturnType<typeof import("./myListApi.js")["getLocalMyListResponse"]> {
+  const mod = await loadMyListApi();
+  return mod.getLocalMyListResponse(...args);
+}
+
+export async function revalidateMyListInBackground(
+  ...args: Parameters<typeof import("./myListApi.js")["revalidateMyListInBackground"]>
+): Promise<void> {
+  const mod = await loadMyListApi();
+  await mod.revalidateMyListInBackground(...args);
+}
+
+export function scheduleMyListBackgroundRevalidation(
+  ...args: Parameters<typeof import("./myListApi.js")["scheduleMyListBackgroundRevalidation"]>
+): void {
+  void loadMyListApi().then((m) => m.scheduleMyListBackgroundRevalidation(...args));
+}
 
 // Re-exportamos API cohesiva para preservar compatibilidad total con módulos y tests existentes
 export {
@@ -44,10 +72,6 @@ export {
   queryCache,
   createCanonicalCacheKey,
   shapeRawMovieRow,
-  invalidateMyListQueryCache,
-  getLocalMyListResponse,
-  revalidateMyListInBackground,
-  scheduleMyListBackgroundRevalidation,
 };
 
 // --- SISTEMA DE CACHÉ ---
@@ -138,6 +162,35 @@ async function fetchEdgeRestJson<T>(
   return { ok: true, data };
 }
 
+interface InitialCatalogPrefetch {
+  body: string;
+  promise: Promise<unknown>;
+}
+
+/**
+ * Consume una sola vez la petición inicial paralelizada desde index.html (PERF-02)
+ * solo si el cuerpo JSON canónico coincide al 100% con los parámetros actuales.
+ */
+async function consumeInitialCatalogPrefetch(
+  serializedBody: string,
+  signal?: AbortSignal | null
+): Promise<unknown | null> {
+  if (typeof window === "undefined") return null;
+  const win = window as Window & { __vcInitialCatalog?: InitialCatalogPrefetch };
+  const prefetched = win.__vcInitialCatalog;
+  if (!prefetched) return null;
+
+  // One-shot: liberar referencia global de inmediato para evitar retención de memoria
+  delete win.__vcInitialCatalog;
+  if (prefetched.body !== serializedBody) return null;
+
+  const data = await prefetched.promise;
+  if (signal?.aborted) {
+    throw { name: "AbortError" };
+  }
+  return data ?? null;
+}
+
 /**
  * Invoca el motor de búsqueda del catálogo público utilizando el endpoint perimetral
  * optimizado con Edge Caching (/api/rpc/search_movies_offset) cuando se ejecuta en el navegador.
@@ -150,13 +203,19 @@ async function executeCatalogRpc(
 ): Promise<{ data: unknown; error: unknown }> {
   if (canUseEdgeApi()) {
     try {
+      const serializedBody = JSON.stringify(rpcParams);
+      const prefetchedData = await consumeInitialCatalogPrefetch(serializedBody, signal);
+      if (prefetchedData) {
+        return { data: prefetchedData, error: null };
+      }
+
       const response = await fetch("/api/rpc/search_movies_offset", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           "apikey": CONFIG.SUPABASE_ANON_KEY,
         },
-        body: JSON.stringify(rpcParams),
+        body: serializedBody,
         signal: signal ?? undefined,
       });
 
@@ -231,8 +290,9 @@ export function fetchMovies(
   promise = (async () => {
 
     try {
-      // MODO A: MI LISTA (Películas privadas del usuario — delega a myListApi.ts)
+      // MODO A: MI LISTA (Películas privadas del usuario — delega en carga diferida a myListApi.ts)
       if (normFilters.myList) {
+        const { fetchMyListMovies } = await loadMyListApi();
         return await fetchMyListMovies(
           normFilters,
           normPage,

@@ -22,12 +22,13 @@ import {
 import {
   fetchMovies,
   fetchPersonDetails,
+  getCachedPersonDetails,
   fetchGroupDetails,
   scheduleMyListBackgroundRevalidation
 } from "./api.js";
 
 import { isAbortError, toSlug, getActivePeopleCount, getOrderedActivePeople } from "./contracts.js";
-import { loadVipSlugs, seedPersonCollaborators, ensureFullCollaborators } from "./vipPerson.js";
+import { loadVipSlugs, isVipPersonInManifest, seedPersonCollaborators, ensureFullCollaborators } from "./vipPerson.js";
 import { updatePageTitle, updateStructuredData, updateBreadcrumbData } from "./seo.js";
 import {
   dom,
@@ -483,16 +484,29 @@ function prepareCatalogFetchPlan(
       fetchOffset = 0;
       peoplePromise = Promise.all(activeVipEntries.map((entry) => fetchPersonDetails(entry.role, entry.name)));
     } else {
-      return Promise.all(activeVipEntries.map((entry) => fetchPersonDetails(entry.role, entry.name))).then((peopleData) => {
-        const resolvedHasVip = syncAndResolveAllVips(peopleData, activeVipEntries) !== null;
-        return {
-          confirmedHasVip: resolvedHasVip,
-          fetchLimit,
-          fetchOffset: resolvedHasVip ? ((page - 1) * basePageSize) - 1 : (page - 1) * basePageSize,
-          groupPromise: null,
-          peoplePromise: null
-        };
-      });
+      // PERF-06: Fast-path síncrono (0 ms) si todas las personas ya están en caché o confirmadas en el manifiesto VIP,
+      // evitando bloquear fetchMovies tras un RTT serial innecesario en páginas >= 2.
+      const cachedPeople = activeVipEntries.map((entry) => getCachedPersonDetails(entry.role, entry.name));
+      if (cachedPeople.every((p) => p !== null)) {
+        const resolvedHasVip = syncAndResolveAllVips(cachedPeople, activeVipEntries) !== null;
+        confirmedHasVip = resolvedHasVip;
+        fetchOffset = resolvedHasVip ? ((page - 1) * basePageSize) - 1 : (page - 1) * basePageSize;
+      } else if (activeVipEntries.every((entry) => isVipPersonInManifest(entry.name))) {
+        confirmedHasVip = true;
+        fetchOffset = ((page - 1) * basePageSize) - 1;
+        peoplePromise = Promise.all(activeVipEntries.map((entry) => fetchPersonDetails(entry.role, entry.name)));
+      } else {
+        return Promise.all(activeVipEntries.map((entry) => fetchPersonDetails(entry.role, entry.name))).then((peopleData) => {
+          const resolvedHasVip = syncAndResolveAllVips(peopleData, activeVipEntries) !== null;
+          return {
+            confirmedHasVip: resolvedHasVip,
+            fetchLimit,
+            fetchOffset: resolvedHasVip ? ((page - 1) * basePageSize) - 1 : (page - 1) * basePageSize,
+            groupPromise: null,
+            peoplePromise: null
+          };
+        });
+      }
     }
   }
 
@@ -633,7 +647,13 @@ export async function loadAndRenderMovies(
     const { fetchLimit, fetchOffset, groupPromise, peoplePromise } = plan;
 
     const hasFilters = hasActiveMeaningfulFilters() || Boolean(activeFilters.mediaType && activeFilters.mediaType !== 'all');
-    const shouldRequestCount = hasFilters || (isYearFilter && page > 1);
+    // PERF-01: Solicitar el conteo en la misma RPC en página 1 o sin total conocido,
+    // evitando una segunda petición idéntica (~71.9 KB JSON) y la fragmentación en Edge Cache.
+    const shouldRequestCount =
+      hasFilters ||
+      page === 1 ||
+      currentKnownTotal <= 0 ||
+      (isYearFilter && page > 1);
 
     const catalogPromise = fetchMovies(activeFilters, page, fetchLimit, signal, shouldRequestCount, fetchOffset);
     const [groupResult, peopleData, catalogResult] = await Promise.all([groupPromise, peoplePromise, catalogPromise]);
@@ -715,7 +735,7 @@ export async function loadAndRenderMovies(
     }
 
     if (effectiveTotal < 0 && !signal.aborted) {
-      fetchMovies(activeFilters, page, fetchLimit, signal, true, fetchOffset)
+      fetchMovies(activeFilters, page, 1, signal, true, fetchOffset)
         .then((countResult) => {
           if (!signal.aborted && countResult.total >= 0) {
             applyResolvedTotal(countResult.total, movies, confirmedHasVip, vipData);

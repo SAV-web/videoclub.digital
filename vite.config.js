@@ -24,6 +24,29 @@ function swVersionPlugin() {
   };
 }
 
+// PERF-07: Símbolos vectoriales pesados de productoras y plataformas externas (~35 KB)
+// que se consumen desde /sprite.svg (cacheado en navegador y SW, compartido con SSR) en lugar de inflar index.html.
+const EXTERNALIZED_SPRITE_IDS = new Set([
+  'icon-netflix',
+  'icon-disney',
+  'icon-wb',
+  'icon-universal',
+  'icon-sony',
+  'icon-paramount',
+  'icon-lionsgate',
+  'icon-amazon',
+  'icon-twenty',
+  'icon-a24',
+  'icon-movistar',
+  'icon-miramax',
+  'icon-apple',
+  'icon-canalplus',
+  'icon-bbc',
+  'icon-imdb',
+  'icon-justwatch',
+  'icon-wikipedia',
+]);
+
 function inlineSvgSpritesPlugin() {
   return {
     name: 'inline-svg-sprites-plugin',
@@ -39,11 +62,15 @@ function inlineSvgSpritesPlugin() {
           .replace(/<!--[\s\S]*?-->/g, '')
           .replace(/<svg[^>]*>/i, '')
           .replace(/<\/svg>\s*$/i, '')
+          .replace(/<symbol\s+[^>]*id=["']([^"']+)["'][^>]*>[\s\S]*?<\/symbol>/gi, (match, id) => (
+            EXTERNALIZED_SPRITE_IDS.has(id) ? '' : match
+          ))
           .replace(/^\s*[\r\n]/gm, '')
           .trim();
       }
 
-      // flags.svg (~23 KB) se sirve como asset externo cacheado (/flags.svg) en lugar de inflar index.html
+      // flags.svg (~23 KB) y los logos pesados de estudios/plataformas (~35 KB) se sirven
+      // como assets externos cacheados (/flags.svg, /sprite.svg) en lugar de inflar index.html.
       const inlinedSvg = `\n  <svg xmlns="http://www.w3.org/2000/svg" style="display: none;" aria-hidden="true">\n${spriteSymbols}\n  </svg>\n`;
 
       return html.replace('<body>', `<body>${inlinedSvg}`);

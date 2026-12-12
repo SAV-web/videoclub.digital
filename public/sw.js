@@ -11,6 +11,7 @@ const CRITICAL_ASSETS = [
   "/",
   "/manifest.webmanifest",
   "/flags.svg",
+  "/sprite.svg",
   "/assets/fonts/Inter-Variable-v41.woff2"
 ];
 

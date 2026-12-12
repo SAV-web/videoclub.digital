@@ -54,7 +54,6 @@
     </script>
 
   <!-- === 4. OPTIMIZACIÓN (RESOURCE HINTS) === -->
-  <link rel="dns-prefetch" href="https://wibygecgfczcvaqewleq.supabase.co" />
   <link rel="preload" href="/assets/fonts/Inter-Variable-v41.woff2" as="font" type="font/woff2" crossorigin />
 
   <!-- === 5. CSS CRÍTICO === -->
@@ -493,6 +492,48 @@
         }
         if (!isRootPath || hasSearchOrFilter) {
           document.documentElement.classList.add("not-landing");
+        } else if (
+          !(searchParams && searchParams.get("sort")) &&
+          typeof fetch === "function" &&
+          !/^(localhost|127\.0\.0\.1)$/.test(window.location.hostname)
+        ) {
+          // PERF-02: Paraleliza el fetch inicial de portada con la descarga de CSS/JS para adelantar el LCP
+          var rawSort = localStorage.getItem("preferred_sort") || "relevance,asc";
+          var validSort = /^(relevance,(asc|desc)|(year|avg_rating|fa_rating|imdb_rating|fa_votes|imdb_votes),(asc|desc))$/.test(rawSort)
+            ? rawSort
+            : "relevance,asc";
+          var sortParts = validSort.split(",");
+          var isWallMode = localStorage.getItem("rotationState") === "disabled";
+          var bootBody = JSON.stringify({
+            search_term: null,
+            genre_name: null,
+            p_year_start: null,
+            p_year_end: null,
+            country_name: null,
+            p_country_codes: null,
+            director_name: null,
+            actor_name: null,
+            media_type: "all",
+            p_selection_code: null,
+            p_studio_code: null,
+            excluded_genres: null,
+            excluded_countries: null,
+            sort_field: sortParts[0],
+            sort_direction: sortParts[1],
+            page_limit: isWallMode ? 74 : 44,
+            page_offset: 0,
+            get_count: true
+          });
+          window.__vcInitialCatalog = {
+            body: bootBody,
+            promise: fetch("/api/rpc/search_movies_offset", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: bootBody
+            })
+              .then(function (r) { return r.ok ? r.json() : null; })
+              .catch(function () { return null; })
+          };
         }
       } catch (e) { }
     })();
@@ -782,7 +823,7 @@
               <div class="sort-menu-row" role="group" aria-label="IMDb">
                 <span class="sort-row-brand" title="IMDb">
                   <svg class="sort-brand-icon" aria-hidden="true" fill="#F5C618">
-                    <use href="#icon-imdb"></use>
+                    <use href="/sprite.svg#icon-imdb"></use>
                   </svg>
                 </span>
                 <div class="sort-row-actions">
@@ -1041,14 +1082,14 @@
               <a target="_blank" rel="noopener noreferrer" class="rating-line" data-template="justwatch-link" hidden
                 title="Ver en JustWatch">
                 <svg class="rating-icon" data-template="justwatch-icon" fill="#9A1485">
-                  <use href="#icon-justwatch"></use>
+                  <use href="/sprite.svg#icon-justwatch"></use>
                 </svg>
               </a>
               <!-- 3. Wikipedia (Al final, derecha) -->
               <a target="_blank" rel="noopener noreferrer" class="rating-line" data-template="wikipedia-link" hidden
                 title="Ver en Wikipedia">
                 <svg class="rating-icon" data-template="wikipedia-icon" fill="#B3404A">
-                  <use href="#icon-wikipedia"></use>
+                  <use href="/sprite.svg#icon-wikipedia"></use>
                 </svg>
               </a>
             </div>
@@ -1075,7 +1116,7 @@
               <!-- Antes era <a>, ahora <div> -->
               <a target="_blank" rel="noopener noreferrer" class="rating-left" data-template="imdb-link">
                 <svg class="rating-icon" data-template="imdb-icon" fill="#F5C618">
-                  <use href="#icon-imdb"></use>
+                  <use href="/sprite.svg#icon-imdb"></use>
                 </svg>
                 <span data-template="imdb-rating"></span>
               </a>
@@ -1255,11 +1296,11 @@
               <span data-template="duration"></span>
               <a target="_blank" rel="noopener noreferrer" class="rating-line" data-template="justwatch-link" hidden
                 title="Ver en JustWatch"><svg class="rating-icon" fill="#9A1485">
-                  <use href="#icon-justwatch"></use>
+                  <use href="/sprite.svg#icon-justwatch"></use>
                 </svg></a>
               <a target="_blank" rel="noopener noreferrer" class="rating-line" data-template="wikipedia-link" hidden
                 title="Ver en Wikipedia"><svg class="rating-icon" fill="#B3404A">
-                  <use href="#icon-wikipedia"></use>
+                  <use href="/sprite.svg#icon-wikipedia"></use>
                 </svg></a>
             </div>
           </div>
@@ -1277,7 +1318,7 @@
             <div class="rating-line">
               <a target="_blank" rel="noopener noreferrer" class="rating-left" data-template="imdb-link"><svg
                   class="rating-icon" fill="#F5C618">
-                  <use href="#icon-imdb"></use>
+                  <use href="/sprite.svg#icon-imdb"></use>
                 </svg><span data-template="imdb-rating"></span></a>
               <span class="rating-votes-count" data-template="imdb-votes-count"></span>
               <div class="rating-bar-container" data-template="imdb-votes-bar-container">
