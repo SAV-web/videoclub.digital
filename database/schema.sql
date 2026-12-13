@@ -35,7 +35,8 @@ CREATE TABLE public.people (
   thumbhash_st text,
   components text,
   CONSTRAINT people_pkey PRIMARY KEY (id),
-  CONSTRAINT people_country_id_fkey FOREIGN KEY (country_id) REFERENCES public.countries(id)
+  CONSTRAINT people_country_id_fkey FOREIGN KEY (country_id) REFERENCES public.countries(id),
+  CONSTRAINT people_dates_order_check CHECK (birthday IS NULL OR deathday IS NULL OR deathday >= birthday)
 );
 
 CREATE TABLE public.movies (
@@ -61,7 +62,7 @@ CREATE TABLE public.movies (
   genres_list text,
   directors_list text,
   actors_list text,
-  relevance integer,
+  relevance integer NOT NULL,
   selections_list text,
   studios_list text,
   justwatch text,
@@ -80,14 +81,20 @@ CREATE TABLE public.movies (
     END
   ) STORED,
   CONSTRAINT movies_pkey PRIMARY KEY (id),
-  CONSTRAINT movies_country_id_fkey FOREIGN KEY (country_id) REFERENCES public.countries(id)
+  CONSTRAINT movies_country_id_fkey FOREIGN KEY (country_id) REFERENCES public.countries(id),
+  CONSTRAINT movies_year_range_check CHECK (year IS NULL OR (year >= 1888 AND year <= 2100)),
+  CONSTRAINT movies_year_end_gte_year_check CHECK (year_end IS NULL OR year IS NULL OR year_end >= year),
+  CONSTRAINT movies_ratings_bounds_check CHECK (
+    (fa_rating IS NULL OR (fa_rating >= 0 AND fa_rating <= 10))
+    AND (imdb_rating IS NULL OR (imdb_rating >= 0 AND imdb_rating <= 10))
+  )
 );
 
 CREATE TABLE public.movie_genres (
   movie_id bigint NOT NULL,
   genre_id bigint NOT NULL,
   CONSTRAINT movie_genres_pkey PRIMARY KEY (movie_id, genre_id),
-  CONSTRAINT movie_genres_genre_id_fkey FOREIGN KEY (genre_id) REFERENCES public.genres(id),
+  CONSTRAINT movie_genres_genre_id_fkey FOREIGN KEY (genre_id) REFERENCES public.genres(id) ON DELETE CASCADE,
   CONSTRAINT movie_genres_movie_id_fkey FOREIGN KEY (movie_id) REFERENCES public.movies(id) ON DELETE CASCADE
 );
 
@@ -96,12 +103,12 @@ CREATE TABLE public.movie_directors (
   director_id bigint NOT NULL,
   ordinality smallint,
   CONSTRAINT movie_directors_pkey PRIMARY KEY (movie_id, director_id),
-  CONSTRAINT movie_directors_director_id_fkey FOREIGN KEY (director_id) REFERENCES public.people(id),
+  CONSTRAINT movie_directors_director_id_fkey FOREIGN KEY (director_id) REFERENCES public.people(id) ON DELETE CASCADE,
   CONSTRAINT movie_directors_movie_id_fkey FOREIGN KEY (movie_id) REFERENCES public.movies(id) ON DELETE CASCADE
 );
 
 CREATE TABLE public.movies_staging (
-  id smallint,
+  id bigint NOT NULL,
   slug text,
   title text,
   relevance text,
@@ -135,7 +142,7 @@ CREATE TABLE public.movie_actors (
   actor_id bigint NOT NULL,
   ordinality smallint,
   CONSTRAINT movie_actors_pkey PRIMARY KEY (movie_id, actor_id),
-  CONSTRAINT movie_actors_actor_id_fkey FOREIGN KEY (actor_id) REFERENCES public.people(id),
+  CONSTRAINT movie_actors_actor_id_fkey FOREIGN KEY (actor_id) REFERENCES public.people(id) ON DELETE CASCADE,
   CONSTRAINT movie_actors_movie_id_fkey FOREIGN KEY (movie_id) REFERENCES public.movies(id) ON DELETE CASCADE
 );
 
@@ -192,7 +199,7 @@ CREATE TABLE public.movie_studios (
 
 CREATE TABLE public.people_staging (
   name text NOT NULL,
-  type text,
+  type text NOT NULL,
   slug text,
   birthday text,
   deathday text,

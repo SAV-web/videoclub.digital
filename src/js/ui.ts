@@ -480,17 +480,66 @@ export function updateLandingHeroVisibility(preMeasuredScrollY?: number): void {
   }
 }
 
+/**
+ * Formatea el resumen cuantitativo compartido entre cabecera de escritorio y barra móvil:
+ * - <= 100 títulos: "48 títulos" / "48 películas" / "48 series" (con singular/plural).
+ * - > 100 títulos y > 1 página: indicador de página actual "X de Y".
+ */
+function formatCountOrPageSummary(
+  totalMovies: number,
+  currentPage: number,
+  totalPages: number,
+  mediaType?: string
+): string | null {
+  if (totalMovies <= 0) return null;
+  if (totalMovies <= 100) {
+    let noun = totalMovies === 1 ? "título" : "títulos";
+    if (mediaType === "series") {
+      noun = totalMovies === 1 ? "serie" : "series";
+    } else if (mediaType === "movies") {
+      noun = totalMovies === 1 ? "película" : "películas";
+    }
+    return `${totalMovies.toLocaleString("es-ES")} ${noun}`;
+  }
+  if (totalPages > 1) {
+    return `${currentPage} de ${totalPages}`;
+  }
+  return null;
+}
+
 export function updateTotalResultsUI(total: number, preMeasuredScrollY?: number): void {
   const containers = document.querySelectorAll<HTMLElement>(".total-results-container");
   const counts = document.querySelectorAll<HTMLElement>(".total-results-count");
   const showTotal = shouldShowTotalCount();
+  const filters = getActiveFilters();
+  const currentPage = getCurrentPage();
+  const pageSize = getCurrentPageSize();
+  const hasVip = Boolean(typeof document !== "undefined" && document.querySelector(".person-card, .collection-card, .studio-card"));
+  const gridTotalItems = total > 0 && hasVip ? total + 1 : total;
+  const totalPages = total > 0 ? getAdjustedTotalPages(gridTotalItems, pageSize) : 0;
 
-  if (showTotal) {
-    const text = total.toLocaleString("es-ES");
-    counts.forEach(el => el.textContent = text);
-    containers.forEach(el => el.hidden = false);
+  const hasFiltersOrType =
+    showTotal ||
+    hasActiveMeaningfulFilters() ||
+    Boolean(filters.mediaType && filters.mediaType !== "all");
+
+  // En página 1 sin filtros ni cambio de tipo, permanece oculto para no duplicar junto al #landing-hero.
+  const allowHeaderSummary = hasFiltersOrType || (currentPage > 1 && totalPages > 1);
+  const summaryText = allowHeaderSummary
+    ? formatCountOrPageSummary(total, currentPage, totalPages, filters.mediaType)
+    : null;
+
+  if (summaryText) {
+    counts.forEach(el => el.textContent = summaryText);
+    containers.forEach(el => {
+      el.hidden = false;
+      el.setAttribute("aria-hidden", "false");
+    });
   } else {
-    containers.forEach(el => el.hidden = true);
+    containers.forEach(el => {
+      el.hidden = true;
+      el.setAttribute("aria-hidden", "true");
+    });
   }
 
   // Actualizar barra de estado móvil y visibilidad del hero evitando re-consultas de layout tras mutar el grid
@@ -587,16 +636,9 @@ export function updateMobileStatusBar(
 
     // Conteo de títulos (solo visible cuando no supere los 100 títulos);
     // cuando no sale el número de títulos y hay más de 1 página, indicamos "X de Y" delante.
-    if (totalMovies > 0 && totalMovies <= 100) {
-      let noun = totalMovies === 1 ? "título" : "títulos";
-      if (filters.mediaType === "series") {
-        noun = totalMovies === 1 ? "serie" : "series";
-      } else if (filters.mediaType === "movies") {
-        noun = totalMovies === 1 ? "película" : "películas";
-      }
-      segments.push(`${totalMovies.toLocaleString("es-ES")} ${noun}`);
-    } else if (totalMovies > 100 && totalPages > 1) {
-      segments.push(`${currentPage} de ${totalPages}`);
+    const countOrPageSummary = formatCountOrPageSummary(totalMovies, currentPage, totalPages, filters.mediaType);
+    if (countOrPageSummary) {
+      segments.push(countOrPageSummary);
     }
 
     const formatPersonLabel = (raw: string) => raw

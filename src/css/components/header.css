@@ -833,8 +833,34 @@
 }
 
 @media (min-width: 769px) and (min-height: 501px) {
+  .search-and-theme-group {
+    position: relative;
+  }
+
   #total-results-header:not([hidden]) {
     display: flex;
+  }
+
+  /* En tablet (769–1024px) reservar hueco desde el primer frame si la URL trae filtros activos */
+  html.not-landing #total-results-header[hidden] {
+    display: flex;
+    visibility: hidden;
+    pointer-events: none;
+    min-width: 82px;
+  }
+}
+
+/* En escritorio (>=1025px) sacar el contador del flujo flex para que el header centrado jamás se desplace (CLS = 0) */
+@media (min-width: 1025px) and (min-height: 501px) {
+  #total-results-header:not([hidden]) {
+    position: absolute;
+    left: calc(100% + var(--space-md));
+    top: 50%;
+    transform: translateY(-50%);
+  }
+
+  html.not-landing #total-results-header[hidden] {
+    display: none;
   }
 }
 

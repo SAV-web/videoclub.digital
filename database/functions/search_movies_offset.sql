@@ -86,6 +86,9 @@ DECLARE
     v_type_col_select TEXT := '';
     v_bm_type_col_select TEXT := '';
     v_media_type_filter TEXT := 'TRUE';
+    v_p_norm TEXT;
+    v_p_slug TEXT;
+    v_p_alnum TEXT;
 BEGIN
     -- FASE 1: VALIDACIÓN Y ORDENACIÓN
     IF sort_direction IS NULL OR lower(sort_direction) NOT IN ('asc', 'desc') THEN
@@ -348,6 +351,10 @@ BEGIN
 
     -- FASE 3.6: RESOLUCIÓN DE DIRECTORES (SLUGS, PAREJAS / COLECTIVOS Y ALFANUMÉRICO)
     IF director_name IS NOT NULL AND TRIM(director_name) != '' THEN
+        v_p_norm := public.unaccent_immutable(lower(trim(director_name)));
+        v_p_slug := trim(both '-' from regexp_replace(v_p_norm, '[^a-z0-9]+', '-', 'g'));
+        v_p_alnum := regexp_replace(v_p_norm, '[^a-z0-9]', '', 'g');
+
         SELECT string_agg(websearch_to_tsquery('simple', '"' || public.unaccent_immutable(d_name) || '"')::text, ' | ')::tsquery,
                array_agg(lower(public.unaccent_immutable(trim(d_name))))
         INTO v_director_tsquery, v_director_names
@@ -356,9 +363,9 @@ BEGIN
             FROM public.people d
             WHERE d.type IN ('D', 'DA', 'AD')
               AND (
-                   d.slug = public.unaccent_immutable(lower(regexp_replace(regexp_replace(director_name, '[^a-zA-Z0-9]+', '-', 'g'), '^-+|-+$', '')))
-                OR d.name_norm = public.unaccent_immutable(lower(director_name))
-                OR regexp_replace(d.name_norm, '[^a-z0-9]', '', 'g') = regexp_replace(public.unaccent_immutable(lower(director_name)), '[^a-z0-9]', '', 'g')
+                   d.slug = v_p_slug
+                OR d.name_norm = v_p_norm
+                OR regexp_replace(d.name_norm, '[^a-z0-9]', '', 'g') = v_p_alnum
               )
             UNION
             SELECT d.name AS d_name
@@ -368,8 +375,8 @@ BEGIN
               AND EXISTS (
                   SELECT 1 
                   FROM unnest(string_to_array(d.components, ',')) comp(name)
-                  WHERE public.unaccent_immutable(lower(trim(comp.name))) = public.unaccent_immutable(lower(director_name))
-                     OR regexp_replace(public.unaccent_immutable(lower(trim(comp.name))), '[^a-z0-9]', '', 'g') = regexp_replace(public.unaccent_immutable(lower(director_name)), '[^a-z0-9]', '', 'g')
+                  WHERE public.unaccent_immutable(lower(trim(comp.name))) = v_p_norm
+                     OR regexp_replace(public.unaccent_immutable(lower(trim(comp.name))), '[^a-z0-9]', '', 'g') = v_p_alnum
               )
             UNION
             SELECT director_name
@@ -378,6 +385,10 @@ BEGIN
 
     -- FASE 3.7: RESOLUCIÓN DE ACTOR (SLUGS, ALFANUMÉRICA Y DE NOMBRE CANÓNICO)
     IF actor_name IS NOT NULL AND TRIM(actor_name) != '' THEN
+        v_p_norm := public.unaccent_immutable(lower(trim(actor_name)));
+        v_p_slug := trim(both '-' from regexp_replace(v_p_norm, '[^a-z0-9]+', '-', 'g'));
+        v_p_alnum := regexp_replace(v_p_norm, '[^a-z0-9]', '', 'g');
+
         SELECT string_agg(websearch_to_tsquery('simple', '"' || public.unaccent_immutable(a_name) || '"')::text, ' | ')::tsquery,
                array_agg(lower(public.unaccent_immutable(trim(a_name))))
         INTO v_actor_tsquery, v_actor_names
@@ -386,9 +397,9 @@ BEGIN
             FROM public.people a
             WHERE a.type IN ('A', 'AD', 'DA')
               AND (
-                   a.slug = public.unaccent_immutable(lower(regexp_replace(regexp_replace(actor_name, '[^a-zA-Z0-9]+', '-', 'g'), '^-+|-+$', '')))
-                OR a.name_norm = public.unaccent_immutable(lower(actor_name))
-                OR regexp_replace(a.name_norm, '[^a-z0-9]', '', 'g') = regexp_replace(public.unaccent_immutable(lower(actor_name)), '[^a-z0-9]', '', 'g')
+                   a.slug = v_p_slug
+                OR a.name_norm = v_p_norm
+                OR regexp_replace(a.name_norm, '[^a-z0-9]', '', 'g') = v_p_alnum
               )
             UNION
             SELECT actor_name
@@ -397,6 +408,10 @@ BEGIN
 
     -- FASE 3.7b: RESOLUCIÓN DE SEGUNDO ACTOR (CRUCE ACTOR + ACTOR)
     IF actor_name_2 IS NOT NULL AND TRIM(actor_name_2) != '' THEN
+        v_p_norm := public.unaccent_immutable(lower(trim(actor_name_2)));
+        v_p_slug := trim(both '-' from regexp_replace(v_p_norm, '[^a-z0-9]+', '-', 'g'));
+        v_p_alnum := regexp_replace(v_p_norm, '[^a-z0-9]', '', 'g');
+
         SELECT string_agg(websearch_to_tsquery('simple', '"' || public.unaccent_immutable(a_name) || '"')::text, ' | ')::tsquery,
                array_agg(lower(public.unaccent_immutable(trim(a_name))))
         INTO v_actor2_tsquery, v_actor2_names
@@ -405,9 +420,9 @@ BEGIN
             FROM public.people a
             WHERE a.type IN ('A', 'AD', 'DA')
               AND (
-                   a.slug = public.unaccent_immutable(lower(regexp_replace(regexp_replace(actor_name_2, '[^a-zA-Z0-9]+', '-', 'g'), '^-+|-+$', '')))
-                OR a.name_norm = public.unaccent_immutable(lower(actor_name_2))
-                OR regexp_replace(a.name_norm, '[^a-z0-9]', '', 'g') = regexp_replace(public.unaccent_immutable(lower(actor_name_2)), '[^a-z0-9]', '', 'g')
+                   a.slug = v_p_slug
+                OR a.name_norm = v_p_norm
+                OR regexp_replace(a.name_norm, '[^a-z0-9]', '', 'g') = v_p_alnum
               )
             UNION
             SELECT actor_name_2

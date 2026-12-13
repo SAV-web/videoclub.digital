@@ -1,8 +1,8 @@
 -- =========================================================================
--- FUNCIÓN RPC: public.get_person_collaborators (PERF-09)
+-- FUNCIÓN RPC: public.get_person_collaborators (PERF-09 / DB-10)
 -- =========================================================================
 -- Devuelve únicamente los nombres únicos de directores y actores que
--- comparten al menos una película con el director/actor indicado (~2-8 KB)
+-- comparten al menos una película con el director/actor indicado (~2-15 KB)
 -- evitando descargar páginas completas de fichas (160-250 KB) en segundo plano.
 -- =========================================================================
 
@@ -17,28 +17,35 @@ SECURITY INVOKER
 SET search_path = ''
 AS $function$
 DECLARE
-    v_role text := lower(trim(COALESCE(p_role, '')));
-    v_name text := trim(COALESCE(p_name, ''));
+    v_role text := pg_catalog.lower(pg_catalog.btrim(COALESCE(p_role, '')));
+    v_name text := pg_catalog.btrim(COALESCE(p_name, ''));
+    v_norm text;
+    v_slug text;
+    v_alnum text;
     v_tsquery tsquery;
     v_names text[];
     v_result json;
 BEGIN
-    IF v_role NOT IN ('director', 'actor') OR length(v_name) = 0 OR length(v_name) > 100 THEN
-        RETURN json_build_object('directors', '[]'::json, 'actors', '[]'::json);
+    IF v_role NOT IN ('director', 'actor') OR pg_catalog.length(v_name) = 0 OR pg_catalog.length(v_name) > 100 THEN
+        RETURN pg_catalog.json_build_object('directors', '[]'::json, 'actors', '[]'::json);
     END IF;
 
+    v_norm := public.unaccent_immutable(pg_catalog.lower(v_name));
+    v_slug := pg_catalog.btrim(pg_catalog.regexp_replace(v_norm, '[^a-z0-9]+', '-', 'g'), '-');
+    v_alnum := pg_catalog.regexp_replace(v_norm, '[^a-z0-9]', '', 'g');
+
     IF v_role = 'director' THEN
-        SELECT string_agg(websearch_to_tsquery('simple', '"' || public.unaccent_immutable(d_name) || '"')::text, ' | ')::tsquery,
-               array_agg(lower(public.unaccent_immutable(trim(d_name))))
+        SELECT pg_catalog.string_agg(pg_catalog.websearch_to_tsquery('simple', '"' || public.unaccent_immutable(d_name) || '"')::text, ' | ')::tsquery,
+               pg_catalog.array_agg(pg_catalog.lower(public.unaccent_immutable(pg_catalog.btrim(d_name))))
         INTO v_tsquery, v_names
         FROM (
             SELECT d.name AS d_name
             FROM public.people d
             WHERE d.type IN ('D', 'DA', 'AD')
               AND (
-                   d.slug = public.unaccent_immutable(lower(regexp_replace(regexp_replace(v_name, '[^a-zA-Z0-9]+', '-', 'g'), '^-+|-+$', '')))
-                OR d.name_norm = public.unaccent_immutable(lower(v_name))
-                OR regexp_replace(d.name_norm, '[^a-z0-9]', '', 'g') = regexp_replace(public.unaccent_immutable(lower(v_name)), '[^a-z0-9]', '', 'g')
+                   d.slug = v_slug
+                OR d.name_norm = v_norm
+                OR pg_catalog.regexp_replace(d.name_norm, '[^a-z0-9]', '', 'g') = v_alnum
               )
             UNION
             SELECT d.name AS d_name
@@ -47,9 +54,9 @@ BEGIN
               AND d.components IS NOT NULL
               AND EXISTS (
                   SELECT 1
-                  FROM unnest(string_to_array(d.components, ',')) comp(name)
-                  WHERE public.unaccent_immutable(lower(trim(comp.name))) = public.unaccent_immutable(lower(v_name))
-                     OR regexp_replace(public.unaccent_immutable(lower(trim(comp.name))), '[^a-z0-9]', '', 'g') = regexp_replace(public.unaccent_immutable(lower(v_name)), '[^a-z0-9]', '', 'g')
+                  FROM pg_catalog.unnest(pg_catalog.string_to_array(d.components, ',')) comp(name)
+                  WHERE public.unaccent_immutable(pg_catalog.lower(pg_catalog.btrim(comp.name))) = v_norm
+                     OR pg_catalog.regexp_replace(public.unaccent_immutable(pg_catalog.lower(pg_catalog.btrim(comp.name))), '[^a-z0-9]', '', 'g') = v_alnum
               )
             UNION
             SELECT v_name
@@ -60,35 +67,35 @@ BEGIN
             FROM public.movies m
             WHERE m.directors_tsv @@ v_tsquery
               AND EXISTS (
-                  SELECT 1 FROM unnest(string_to_array(m.directors_list, ',')) d_elem
-                  WHERE lower(public.unaccent_immutable(trim(d_elem))) = ANY(v_names)
+                  SELECT 1 FROM pg_catalog.unnest(pg_catalog.string_to_array(m.directors_list, ',')) d_elem
+                  WHERE pg_catalog.lower(public.unaccent_immutable(pg_catalog.btrim(d_elem))) = ANY(v_names)
               )
         )
-        SELECT json_build_object(
+        SELECT pg_catalog.json_build_object(
             'directors', COALESCE((
-                SELECT json_agg(DISTINCT trim(x))
-                FROM matched, unnest(string_to_array(COALESCE(directors_list, ''), ',')) x
-                WHERE trim(x) <> ''
+                SELECT pg_catalog.json_agg(DISTINCT pg_catalog.btrim(x))
+                FROM matched, pg_catalog.unnest(pg_catalog.string_to_array(COALESCE(directors_list, ''), ',')) x
+                WHERE pg_catalog.btrim(x) <> ''
             ), '[]'::json),
             'actors', COALESCE((
-                SELECT json_agg(DISTINCT trim(x))
-                FROM matched, unnest(string_to_array(COALESCE(actors_list, ''), ',')) x
-                WHERE trim(x) <> ''
+                SELECT pg_catalog.json_agg(DISTINCT pg_catalog.btrim(x))
+                FROM matched, pg_catalog.unnest(pg_catalog.string_to_array(COALESCE(actors_list, ''), ',')) x
+                WHERE pg_catalog.btrim(x) <> ''
             ), '[]'::json)
         )
         INTO v_result;
     ELSE
-        SELECT string_agg(websearch_to_tsquery('simple', '"' || public.unaccent_immutable(a_name) || '"')::text, ' | ')::tsquery,
-               array_agg(lower(public.unaccent_immutable(trim(a_name))))
+        SELECT pg_catalog.string_agg(pg_catalog.websearch_to_tsquery('simple', '"' || public.unaccent_immutable(a_name) || '"')::text, ' | ')::tsquery,
+               pg_catalog.array_agg(pg_catalog.lower(public.unaccent_immutable(pg_catalog.btrim(a_name))))
         INTO v_tsquery, v_names
         FROM (
             SELECT a.name AS a_name
             FROM public.people a
             WHERE a.type IN ('A', 'AD', 'DA')
               AND (
-                   a.slug = public.unaccent_immutable(lower(regexp_replace(regexp_replace(v_name, '[^a-zA-Z0-9]+', '-', 'g'), '^-+|-+$', '')))
-                OR a.name_norm = public.unaccent_immutable(lower(v_name))
-                OR regexp_replace(a.name_norm, '[^a-z0-9]', '', 'g') = regexp_replace(public.unaccent_immutable(lower(v_name)), '[^a-z0-9]', '', 'g')
+                   a.slug = v_slug
+                OR a.name_norm = v_norm
+                OR pg_catalog.regexp_replace(a.name_norm, '[^a-z0-9]', '', 'g') = v_alnum
               )
             UNION
             SELECT v_name
@@ -99,26 +106,26 @@ BEGIN
             FROM public.movies m
             WHERE m.actors_tsv @@ v_tsquery
               AND EXISTS (
-                  SELECT 1 FROM unnest(string_to_array(m.actors_list, ',')) a_elem
-                  WHERE lower(public.unaccent_immutable(trim(a_elem))) = ANY(v_names)
+                  SELECT 1 FROM pg_catalog.unnest(pg_catalog.string_to_array(m.actors_list, ',')) a_elem
+                  WHERE pg_catalog.lower(public.unaccent_immutable(pg_catalog.btrim(a_elem))) = ANY(v_names)
               )
         )
-        SELECT json_build_object(
+        SELECT pg_catalog.json_build_object(
             'directors', COALESCE((
-                SELECT json_agg(DISTINCT trim(x))
-                FROM matched, unnest(string_to_array(COALESCE(directors_list, ''), ',')) x
-                WHERE trim(x) <> ''
+                SELECT pg_catalog.json_agg(DISTINCT pg_catalog.btrim(x))
+                FROM matched, pg_catalog.unnest(pg_catalog.string_to_array(COALESCE(directors_list, ''), ',')) x
+                WHERE pg_catalog.btrim(x) <> ''
             ), '[]'::json),
             'actors', COALESCE((
-                SELECT json_agg(DISTINCT trim(x))
-                FROM matched, unnest(string_to_array(COALESCE(actors_list, ''), ',')) x
-                WHERE trim(x) <> ''
+                SELECT pg_catalog.json_agg(DISTINCT pg_catalog.btrim(x))
+                FROM matched, pg_catalog.unnest(pg_catalog.string_to_array(COALESCE(actors_list, ''), ',')) x
+                WHERE pg_catalog.btrim(x) <> ''
             ), '[]'::json)
         )
         INTO v_result;
     END IF;
 
-    RETURN COALESCE(v_result, json_build_object('directors', '[]'::json, 'actors', '[]'::json));
+    RETURN COALESCE(v_result, pg_catalog.json_build_object('directors', '[]'::json, 'actors', '[]'::json));
 END;
 $function$;
 
