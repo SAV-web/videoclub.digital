@@ -728,7 +728,8 @@ export async function loadAndRenderMovies(
     if (restoreScrollY === null && typeof window !== "undefined" && window.scrollY > 0) {
       window.scrollTo({ top: 0, behavior: "auto" });
     }
-    await updateDomWithResults(movies, effectiveTotal, vipData, confirmedHasVip, fetchLimit, fetchOffset);
+    const skipCascade = restoreScrollY !== null && restoreScrollY > 120;
+    await updateDomWithResults(movies, effectiveTotal, vipData, confirmedHasVip, fetchLimit, fetchOffset, skipCascade);
     syncActivePersonCollaborators(getActiveFilters(), unprunedPageMovies || movies, effectiveTotal, page);
     if (restoreScrollY !== null) {
       applyRestoreScroll(restoreScrollY);
@@ -811,7 +812,8 @@ async function updateDomWithResults(
   vipData: VipData | null = null,
   hasVip = false,
   fetchLimit: number = CONFIG.ITEMS_PER_PAGE,
-  fetchOffset: number = 0
+  fetchOffset: number = 0,
+  skipCascade = false
 ): Promise<void> {
   const currentPage = getCurrentPage();
   const activeFilters = getActiveFilters();
@@ -850,7 +852,7 @@ async function updateDomWithResults(
   const currentLimit = (currentPage === 1 && hasVip) ? slotBudget - 1 : slotBudget;
   const moviesToRender = movies.length > currentLimit ? movies.slice(0, currentLimit) : movies;
 
-  await renderMovieGrid(dom.gridContainer, moviesToRender, vipData);
+  await renderMovieGrid(dom.gridContainer, moviesToRender, vipData, skipCascade);
 
   const isCleanHome = currentPage === 1 &&
     !hasActiveMeaningfulFilters() &&

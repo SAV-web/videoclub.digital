@@ -85,9 +85,16 @@
   contain-intrinsic-size: auto 160px 304px;
   content-visibility: auto;
 
-  /* Animación de entrada en cascada suave (Smooth Staggered Cascade) */
-  animation: card-cascade-appear 420ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
-  animation-delay: calc(var(--card-index, 0) * 45ms);
+  /* Animación de entrada en cascada suave y ágil (tope ~336 ms en 12 fichas) */
+  animation: card-cascade-appear 360ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+  animation-delay: calc(var(--card-index, 0) * 28ms);
+
+  /* Restauración de vistas ya visitadas o con scroll profundo: micro-fundido simultáneo sin cascada */
+  &.is-settled,
+  .grid-container.no-cascade & {
+    animation-duration: 140ms;
+    animation-delay: 0ms;
+  }
 
   @media (prefers-reduced-motion: reduce) {
     animation: none;

@@ -78,20 +78,28 @@ export function updateUrl({ replace = false }: { replace?: boolean } = {}): void
   const { pathname, search } = stateToPrettyUrl(getActiveFilters(), getCurrentPage());
   const cleanPath = search ? `${pathname}?${search}` : pathname;
   const newUrl = `${basePrefix}${cleanPath}`;
-  const currentFullUrl = `${window.location.pathname}${window.location.search}`;
-  const hasChanged = newUrl !== currentFullUrl;
+  const currentNormalized = typeof window !== "undefined"
+    ? normalizeUrl(window.location.pathname, window.location.search)
+    : "";
+  const nextNormalized = normalizeUrl(`${basePrefix}${pathname}`, search);
+  const hasChanged = nextNormalized !== currentNormalized;
 
   if (hasChanged) {
     saveCurrentScrollPosition();
   }
 
   if (typeof window !== "undefined" && window.history && (hasChanged || replace)) {
+    const isSyntheticModalSlot = Boolean(window.history.state?.modalOpen);
     if (replace) {
       const nextState = { ...window.history.state, path: newUrl };
       if (typeof document !== "undefined" && !document.body?.classList.contains("modal-open")) {
         delete nextState.modalOpen;
       }
       window.history.replaceState(nextState, "", newUrl);
+    } else if (isSyntheticModalSlot) {
+      // Reutilizar la entrada sintética del modal en lugar de apilar otro pushState,
+      // evitando entradas fantasma duplicadas al navegar Atrás/Adelante.
+      window.history.replaceState({ path: newUrl, scrollY: 0 }, "", newUrl);
     } else {
       window.history.pushState({ path: newUrl, scrollY: 0 }, "", newUrl);
     }

@@ -87,11 +87,13 @@ const TIME_SLICE_BUDGET_MS = 8;
 export async function renderMovieGrid(
   container: HTMLElement | null,
   movies: MappedMovie[],
-  vipData: VipData | null = null
+  vipData: VipData | null = null,
+  skipCascade = false
 ): Promise<void> {
   const renderId = ++currentRenderRequestId;
   unflipAllCards();
   if (!container) return;
+  container.classList.toggle("no-cascade", skipCascade);
 
   const hasVip = Boolean(vipData && (
     (vipData.type === 'person' && vipData.data) ||
@@ -156,6 +158,7 @@ export function captureGridNodes(container: HTMLElement | null): DocumentFragmen
   while (container.firstChild) {
     const child = container.firstChild as HTMLElement;
     child.classList?.remove("is-hovered");
+    child.classList?.add("is-settled");
     fragment.appendChild(child);
   }
   return fragment.childNodes.length > 0 ? fragment : null;
@@ -170,6 +173,7 @@ export function restoreGridNodes(container: HTMLElement | null, fragment: Docume
   unflipAllCards();
   if (!container) return;
 
+  container.classList.remove("no-cascade");
   cleanupLazyImages(container);
   reobserveLazyImages(fragment);
   container.replaceChildren(fragment);

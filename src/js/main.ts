@@ -744,9 +744,15 @@ function setupGlobalListeners(): void {
         const newUrl = `${basePrefix}${cleanPath}`;
 
         if (typeof window !== "undefined" && window.history) {
-          window.history.replaceState({ path: newUrl, scrollY: 0 }, "", newUrl);
           if (isMobileHistoryContext()) {
-            window.history.pushState({ path: newUrl, scrollY: 0, modalOpen: true }, "", newUrl);
+            if (window.history.state?.modalOpen) {
+              window.history.replaceState({ path: newUrl, scrollY: 0, modalOpen: true }, "", newUrl);
+            } else {
+              window.history.replaceState({ path: newUrl, scrollY: 0 }, "", newUrl);
+              window.history.pushState({ path: newUrl, scrollY: 0, modalOpen: true }, "", newUrl);
+            }
+          } else {
+            window.history.replaceState({ path: newUrl, scrollY: 0 }, "", newUrl);
           }
         }
 

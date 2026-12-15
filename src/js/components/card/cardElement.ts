@@ -987,7 +987,7 @@ export function createCardElement(movie: MappedMovie, index: number): DocumentFr
   if (card) {
     card.dataset.movieId = String(movie.id);
     card.movieData = movie;
-    card.style.setProperty("--card-index", String(Math.min(index, 20)));
+    card.style.setProperty("--card-index", String(Math.min(index, 12)));
 
     populateCard(card, movie, index);
     updateCardUI(card);
