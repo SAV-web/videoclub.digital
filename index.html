@@ -243,6 +243,15 @@
       display: none !important;
     }
 
+    /* Reserva mínima de altura para las tiras del escaparate antes de cargar main.css (CLS = 0) */
+    .showcase-row--cycles { min-height: 44px; }
+    .showcase-row--people { min-height: 78px; }
+    .showcase-nav-btn { display: none; }
+    @media (max-width: 768px) {
+      .showcase-row--cycles { min-height: 38px; }
+      .showcase-row--people { min-height: 68px; }
+    }
+
     .grid-container {
       display: grid;
       justify-content: center;
@@ -883,28 +892,65 @@
       <section class="content" aria-label="Galería de películas y series">
         <div id="sidebar-overlay" class="sidebar-overlay" aria-hidden="true"></div>
         <header id="landing-hero" class="landing-hero">
-          <h1 class="landing-hero-title">
-            EL CINE Y LAS SERIES EN SU ESTADO MÁS PURO
-          </h1>
-          <div class="landing-hero-taglines" aria-live="off">
-            <p class="landing-hero-description">
-              Recuperamos el ritual del videoclub: carátulas de colección y descubrimiento sin algoritmos.
-            </p>
-            <p class="landing-hero-description">
-              Valora sin rodeos: desde un cero para olvidar hasta tres estrellas para recordar.
-            </p>
-            <p class="landing-hero-description">
-              Elige a cualquier hora, disfruta esta noche: tu videoclub de guardia a un clic.
-            </p>
-            <p class="landing-hero-description">
-              Encuentra esa joya en segundos: cruza directores, décadas y géneros al vuelo.
-            </p>
-            <p class="landing-hero-description">
-              Navega entre historias seleccionadas, a salvo del ruido digital.
-            </p>
-            <p class="landing-hero-description">
-              Tu oráculo inteligente, libre de ruido y construido sobre la web más rápida y minimalista de la red.
-            </p>
+          <div class="landing-hero-intro">
+            <h1 class="landing-hero-title">
+              EL CINE Y LAS SERIES EN SU ESTADO MÁS PURO
+            </h1>
+            <div class="landing-hero-taglines" aria-live="off">
+              <p class="landing-hero-description">
+                Recuperamos el ritual del videoclub: carátulas de colección y descubrimiento sin algoritmos.
+              </p>
+              <p class="landing-hero-description">
+                Valora sin rodeos: desde un cero para olvidar hasta tres estrellas para recordar.
+              </p>
+              <p class="landing-hero-description">
+                Elige a cualquier hora, disfruta esta noche: tu videoclub de guardia a un clic.
+              </p>
+              <p class="landing-hero-description">
+                Encuentra esa joya en segundos: cruza directores, décadas y géneros al vuelo.
+              </p>
+              <p class="landing-hero-description">
+                Navega entre historias seleccionadas, a salvo del ruido digital.
+              </p>
+              <p class="landing-hero-description">
+                Tu oráculo inteligente, libre de ruido y construido sobre la web más rápida y minimalista de la red.
+              </p>
+            </div>
+          </div>
+
+          <div class="showcase-strips">
+            <nav class="showcase-row showcase-row--cycles" aria-label="Ciclos y colecciones curadas">
+              <button type="button" class="showcase-nav-btn showcase-nav-btn--prev" aria-label="Desplazar ciclos a la izquierda" hidden>
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+              </button>
+              <div id="showcase-cycles-track" class="showcase-track"></div>
+              <button type="button" class="showcase-nav-btn showcase-nav-btn--next" aria-label="Desplazar ciclos a la derecha" hidden>
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+              </button>
+            </nav>
+
+            <nav class="showcase-row showcase-row--people" aria-label="Directores y figuras destacadas">
+              <button type="button" class="showcase-nav-btn showcase-nav-btn--prev" aria-label="Desplazar figuras a la izquierda" hidden>
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+              </button>
+              <div id="showcase-people-track" class="showcase-track" aria-busy="true">
+                <span class="showcase-person-skeleton" aria-hidden="true"></span>
+                <span class="showcase-person-skeleton" aria-hidden="true"></span>
+                <span class="showcase-person-skeleton" aria-hidden="true"></span>
+                <span class="showcase-person-skeleton" aria-hidden="true"></span>
+                <span class="showcase-person-skeleton" aria-hidden="true"></span>
+                <span class="showcase-person-skeleton" aria-hidden="true"></span>
+                <span class="showcase-person-skeleton" aria-hidden="true"></span>
+                <span class="showcase-person-skeleton" aria-hidden="true"></span>
+                <span class="showcase-person-skeleton" aria-hidden="true"></span>
+                <span class="showcase-person-skeleton" aria-hidden="true"></span>
+                <span class="showcase-person-skeleton" aria-hidden="true"></span>
+                <span class="showcase-person-skeleton" aria-hidden="true"></span>
+              </div>
+              <button type="button" class="showcase-nav-btn showcase-nav-btn--next" aria-label="Desplazar figuras a la derecha" hidden>
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+              </button>
+            </nav>
           </div>
         </header>
         <div id="grid-container" class="grid-container" aria-live="polite">

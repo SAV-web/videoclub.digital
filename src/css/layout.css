@@ -103,18 +103,14 @@ body.sidebar-is-open .sidebar {
 .landing-hero {
   position: relative;
   margin-inline: auto;
-  max-width: 860px;
-  padding: var(--space-sm) var(--space-sm) var(--space-xl);
+  width: 100%;
+  padding: 0.15rem 0 var(--space-md);
   text-align: center;
   user-select: none;
-  contain: content;
-  opacity: 1;
-  transform: translateY(0);
-  transition: opacity 0.35s cubic-bezier(0.16, 1, 0.3, 1), transform 0.35s cubic-bezier(0.16, 1, 0.3, 1);
-  will-change: opacity, transform;
+  contain: layout style;
 
   /* Halo radial suave de proyector cinematográfico */
-  background: radial-gradient(ellipse 65% 55% at 50% 15%, rgba(var(--color-brand-gold-rgb, 212, 163, 71), 0.09) 0%, rgba(var(--color-brand-gold-rgb, 212, 163, 71), 0.02) 45%, transparent 75%);
+  background: radial-gradient(ellipse 65% 45% at 50% 8%, rgba(var(--color-brand-gold-rgb, 212, 163, 71), 0.08) 0%, rgba(var(--color-brand-gold-rgb, 212, 163, 71), 0.02) 45%, transparent 72%);
   border-radius: var(--radius-md, 8px);
 
   html.not-landing &,
@@ -123,26 +119,27 @@ body.sidebar-is-open .sidebar {
     display: none !important;
   }
 
-  &.is-scrolled-away {
-    opacity: 0;
-    transform: translateY(-10px);
-    pointer-events: none;
-
-    & .landing-hero-description {
-      animation-play-state: paused;
-    }
+  /* Solo pausar animación de taglines cuando el escaparate sale del viewport,
+     sin ocultar ni bloquear clics en las tiras interactivas */
+  &.is-scrolled-away .landing-hero-description {
+    animation-play-state: paused;
   }
+}
+
+.landing-hero-intro {
+  max-width: 780px;
+  margin-inline: auto;
 }
 
 .landing-hero-title {
   font-family: var(--font-title, 'Inter', -apple-system, sans-serif);
-  font-size: clamp(0.85rem, 2vw, 1.02rem);
+  font-size: clamp(0.84rem, 1.8vw, 0.98rem);
   font-weight: 800;
   letter-spacing: 0.1em;
   text-transform: uppercase;
-  line-height: 1.45;
+  line-height: 1.35;
   text-wrap: balance;
-  margin-bottom: var(--space-xs);
+  margin-bottom: 0.25rem;
 
   /* Oro metalizado pulido con halo lumínico */
   background: linear-gradient(135deg, #fff3c4 0%, #e5b95c 30%, #d4a347 55%, #9e7123 100%);
@@ -155,9 +152,9 @@ body.sidebar-is-open .sidebar {
   &::after {
     content: "";
     display: block;
-    width: 60px;
+    width: 52px;
     height: 1.5px;
-    margin: var(--space-sm) auto var(--space-xs);
+    margin: 0.35rem auto 0.2rem;
     background: linear-gradient(90deg, transparent 0%, var(--color-brand-gold, #d4a347) 50%, transparent 100%);
     box-shadow: 0 0 8px rgba(var(--color-brand-gold-rgb, 212, 163, 71), 0.45);
     border-radius: 1px;
@@ -180,7 +177,7 @@ html:not(.dark-mode) .landing-hero-title {
   align-items: start;
   max-width: 680px;
   margin-inline: auto;
-  min-height: 1.65em;
+  min-height: 1.45em;
 }
 
 .landing-hero-description {
@@ -188,17 +185,16 @@ html:not(.dark-mode) .landing-hero-title {
   width: 100%;
   margin: 0;
   font-family: var(--font-body, 'Inter', -apple-system, sans-serif);
-  font-size: clamp(0.8rem, 1.5vw, 0.885rem);
+  font-size: clamp(0.78rem, 1.4vw, 0.855rem);
   font-weight: 400;
   color: var(--color-text-secondary);
-  line-height: 1.65;
+  line-height: 1.45;
   max-width: 680px;
   margin-inline: auto;
   text-wrap: pretty;
   opacity: 0;
   visibility: hidden;
-  animation: heroTaglineCrossfade 30s cubic-bezier(0.4, 0, 0.2, 1) infinite;
-  will-change: opacity;
+  animation: heroTaglineCrossfade 36s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
 .landing-hero-description:first-child {
@@ -207,11 +203,11 @@ html:not(.dark-mode) .landing-hero-title {
   animation-delay: 0s;
 }
 
-.landing-hero-description:nth-child(2) { animation-delay: -25s; }
-.landing-hero-description:nth-child(3) { animation-delay: -20s; }
-.landing-hero-description:nth-child(4) { animation-delay: -15s; }
-.landing-hero-description:nth-child(5) { animation-delay: -10s; }
-.landing-hero-description:nth-child(6) { animation-delay: -5s; }
+.landing-hero-description:nth-child(2) { animation-delay: -30s; }
+.landing-hero-description:nth-child(3) { animation-delay: -24s; }
+.landing-hero-description:nth-child(4) { animation-delay: -18s; }
+.landing-hero-description:nth-child(5) { animation-delay: -12s; }
+.landing-hero-description:nth-child(6) { animation-delay: -6s; }
 
 @keyframes heroTaglineCrossfade {
   0%, 12.5% {
@@ -255,24 +251,24 @@ html:not(.dark-mode) .landing-hero-title {
 
 @media (max-width: 768px) {
   .landing-hero {
-    padding: var(--space-xs) var(--space-xxs) var(--space-md);
-    background: radial-gradient(ellipse 90% 70% at 50% 10%, rgba(var(--color-brand-gold-rgb, 212, 163, 71), 0.1) 0%, transparent 75%);
+    padding: 0 0 var(--space-sm);
+    background: radial-gradient(ellipse 90% 55% at 50% 6%, rgba(var(--color-brand-gold-rgb, 212, 163, 71), 0.09) 0%, transparent 72%);
   }
 
   .landing-hero-title {
-    font-size: 0.78rem;
+    font-size: 0.76rem;
     letter-spacing: 0.07em;
-    line-height: 1.4;
+    line-height: 1.35;
 
     &::after {
-      width: 44px;
-      margin: var(--space-xs) auto;
+      width: 40px;
+      margin: 0.25rem auto 0.15rem;
     }
   }
 
   .landing-hero-description {
-    font-size: 0.76rem;
-    line-height: 1.5;
+    font-size: 0.74rem;
+    line-height: 1.4;
   }
 }
 

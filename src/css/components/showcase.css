@@ -1,0 +1,454 @@
+/* =================================================================
+ * COMPONENTE: ESCAPARATE INICIAL (#landing-hero · Ciclos y Figuras)
+ *                (src/css/components/showcase.css)
+ * =================================================================
+ * Tiras horizontales sobre el catálogo en / (página 1 sin filtros),
+ * diseñadas con altura reservada (CLS = 0), carrusel circular sin cortes
+ * en escritorio, scroll táctil en móvil y total soporte Light/Dark Mode.
+ */
+
+.showcase-strips {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  margin-top: 0.7rem;
+  width: 100%;
+  text-align: left;
+}
+
+.showcase-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+
+  &[hidden] {
+    display: none !important;
+  }
+}
+
+.showcase-row--cycles {
+  min-height: 44px;
+  gap: 0.5rem;
+}
+
+.showcase-row--people {
+  min-height: 82px;
+  gap: 0.5rem;
+}
+
+.showcase-track {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 0.55rem;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  padding: 2px 2px 4px;
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/* Modo carrusel infinito en escritorio (Ciclos y Figuras): ítems enteros centrados entre flechas */
+.showcase-row.is-carousel-mode .showcase-track {
+  justify-content: center;
+  overflow: hidden;
+  scroll-snap-type: none;
+}
+
+.showcase-row--cycles.is-carousel-mode .showcase-track {
+  padding: 2px 0 4px;
+}
+
+.showcase-row--people.is-carousel-mode .showcase-track {
+  padding: 6px 0 2px;
+
+  & > :first-child {
+    margin-left: 0;
+  }
+
+  & > :last-child {
+    margin-right: 0;
+  }
+}
+
+.showcase-track.is-sliding-next {
+  animation: showcaseSlideNext 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.showcase-track.is-sliding-prev {
+  animation: showcaseSlidePrev 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes showcaseSlideNext {
+  from {
+    opacity: 0.45;
+    transform: translateX(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes showcaseSlidePrev {
+  from {
+    opacity: 0.45;
+    transform: translateX(-14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+/* Tira 2: centrada de forma segura sin recortar el inicio cuando hay overflow horizontal */
+.showcase-row--people .showcase-track {
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 6px 4px 2px;
+
+  & > :first-child {
+    margin-left: auto;
+  }
+
+  & > :last-child {
+    margin-right: auto;
+  }
+}
+
+/* --- TIRA 1: PÍLDORAS DE CICLOS CURADOS --- */
+
+.showcase-cycle-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex: 0 0 auto;
+  scroll-snap-align: start;
+  padding: 0.44rem 0.82rem 0.44rem 0.68rem;
+  border-radius: 999px;
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  color: var(--color-text-primary);
+  text-decoration: none;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  transition:
+    border-color 0.18s ease,
+    transform 0.18s ease,
+    box-shadow 0.18s ease,
+    background-color 0.18s ease;
+
+  &:focus-visible {
+    outline: 2px solid var(--color-brand-gold, #d4a347);
+    outline-offset: 2px;
+  }
+}
+
+.showcase-cycle-icon {
+  flex: 0 0 auto;
+  color: #9e7123;
+  transition: transform 0.18s ease, color 0.18s ease;
+}
+
+html.dark-mode .showcase-cycle-icon {
+  color: var(--color-brand-gold, #d4a347);
+}
+
+.showcase-cycle-text {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.42rem;
+  white-space: nowrap;
+}
+
+.showcase-cycle-title {
+  font-size: 0.79rem;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  line-height: 1.2;
+}
+
+.showcase-cycle-meta {
+  font-size: 0.68rem;
+  font-weight: 500;
+  color: var(--color-text-secondary);
+  padding-left: 0.42rem;
+  border-left: 1px solid var(--color-border);
+  line-height: 1.1;
+}
+
+@media (hover: hover) {
+  .showcase-cycle-pill:hover {
+    border-color: rgba(var(--color-brand-gold-rgb, 212, 163, 71), 0.65);
+    transform: translateY(-1px);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+
+    & .showcase-cycle-icon {
+      transform: scale(1.08);
+    }
+  }
+
+  html.dark-mode .showcase-cycle-pill:hover {
+    background-color: #222222;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+  }
+}
+
+/* --- TIRA 2: DIRECTORES Y FIGURAS DESTACADAS --- */
+
+.showcase-person-item {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.34rem;
+  width: 72px;
+  flex: 0 0 auto;
+  scroll-snap-align: start;
+  text-decoration: none;
+  color: var(--color-text-primary);
+
+  &:focus-visible {
+    outline: 2px solid var(--color-brand-gold, #d4a347);
+    outline-offset: 3px;
+    border-radius: var(--radius-md, 6px);
+  }
+}
+
+.showcase-person-avatar-wrap {
+  position: relative;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  padding: 2px;
+  border: 1.5px solid var(--color-border);
+  background-color: var(--color-surface);
+  transition: border-color 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.showcase-person-item.is-birthday .showcase-person-avatar-wrap {
+  border-color: var(--color-brand-gold, #d4a347);
+  box-shadow: 0 0 0 2px rgba(var(--color-brand-gold-rgb, 212, 163, 71), 0.2);
+}
+
+.showcase-person-avatar {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+  object-position: 50% 20%;
+  display: block;
+  background-color: var(--color-border);
+}
+
+/* Vela de cumpleaños en el perímetro exterior superior-derecho: cero interferencia con la foto */
+.showcase-person-badge {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  background-color: var(--color-brand-gold, #d4a347);
+  color: #141414;
+  border: 2px solid var(--color-bg);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
+  pointer-events: none;
+}
+
+.showcase-person-name {
+  font-size: 0.71rem;
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--color-text-secondary);
+  max-width: 72px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: center;
+  transition: color 0.18s ease;
+}
+
+@media (hover: hover) {
+  .showcase-person-item:hover {
+    & .showcase-person-avatar-wrap {
+      border-color: var(--color-brand-gold, #d4a347);
+      transform: translateY(-2px);
+      box-shadow: 0 4px 10px rgba(0, 0, 0, 0.14);
+    }
+
+    & .showcase-person-name {
+      color: var(--color-text-primary);
+    }
+  }
+}
+
+/* --- SKELETONS RESERVA DE ALTURA (CLS = 0) --- */
+
+.showcase-person-skeleton {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.42rem;
+  width: 72px;
+  flex: 0 0 auto;
+  pointer-events: none;
+
+  &::before {
+    content: "";
+    width: 52px;
+    height: 52px;
+    border-radius: 50%;
+    background-color: var(--color-border);
+    opacity: 0.55;
+    animation: showcaseSkeletonPulse 1.5s ease-in-out infinite;
+  }
+
+  &::after {
+    content: "";
+    width: 48px;
+    height: 9px;
+    border-radius: 4px;
+    background-color: var(--color-border);
+    opacity: 0.45;
+    animation: showcaseSkeletonPulse 1.5s ease-in-out infinite;
+  }
+}
+
+@keyframes showcaseSkeletonPulse {
+  0%, 100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 0.7;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .showcase-person-skeleton::before,
+  .showcase-person-skeleton::after,
+  .showcase-track.is-sliding-next,
+  .showcase-track.is-sliding-prev {
+    animation: none;
+  }
+}
+
+/* --- CONTROLES DE DESPLAZAMIENTO (EN FLUJO FLEX, CERO SOLAPAMIENTO) --- */
+
+.showcase-nav-btn {
+  display: none;
+}
+
+@media (hover: hover) and (pointer: fine) and (min-width: 769px) {
+  .showcase-nav-btn {
+    position: static;
+    flex: 0 0 auto;
+    z-index: 3;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    border: 1px solid var(--color-border);
+    background-color: var(--color-surface);
+    color: var(--color-text-primary);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.1);
+    cursor: pointer;
+    opacity: 0.92;
+    transition: opacity 0.18s ease, border-color 0.18s ease, transform 0.18s ease, color 0.18s ease;
+
+    &[hidden] {
+      display: none !important;
+    }
+
+    &:hover {
+      opacity: 1;
+      border-color: var(--color-brand-gold, #d4a347);
+      color: var(--color-brand-gold, #d4a347);
+      transform: scale(1.06);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--color-brand-gold, #d4a347);
+      outline-offset: 2px;
+    }
+  }
+
+  .showcase-row--people .showcase-nav-btn {
+    align-self: flex-start;
+    margin-top: 17px;
+  }
+}
+
+/* --- RESPONSIVE MÓVIL (PROTECCIÓN ABOVE THE FOLD) --- */
+
+@media (max-width: 768px) {
+  .showcase-strips {
+    gap: 0.5rem;
+    margin-top: 0.45rem;
+  }
+
+  .showcase-row--cycles {
+    min-height: 38px;
+  }
+
+  .showcase-row--people {
+    min-height: 72px;
+  }
+
+  .showcase-track {
+    gap: 0.42rem;
+  }
+
+  .showcase-row--people .showcase-track {
+    gap: 0.55rem;
+    padding: 5px 4px 2px;
+  }
+
+  .showcase-cycle-pill {
+    padding: 0.36rem 0.7rem 0.36rem 0.58rem;
+    gap: 0.38rem;
+  }
+
+  .showcase-cycle-title {
+    font-size: 0.74rem;
+  }
+
+  .showcase-cycle-meta {
+    font-size: 0.64rem;
+    padding-left: 0.35rem;
+  }
+
+  .showcase-person-item,
+  .showcase-person-skeleton {
+    width: 64px;
+    gap: 0.3rem;
+  }
+
+  .showcase-person-avatar-wrap,
+  .showcase-person-skeleton::before {
+    width: 46px;
+    height: 46px;
+  }
+
+  .showcase-person-badge {
+    width: 17px;
+    height: 17px;
+    top: -4px;
+    right: -4px;
+  }
+
+  .showcase-person-name {
+    font-size: 0.67rem;
+    max-width: 64px;
+  }
+}

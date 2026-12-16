@@ -767,3 +767,137 @@ export async function fetchMovieById(id: number | string): Promise<MappedMovie |
     return null;
   }
 }
+
+// --- ESCAPARATE INICIAL: DIRECTORES Y FIGURAS DESTACADAS ---
+
+export interface FeaturedPerson {
+  id: number;
+  name: string;
+  slug: string;
+  type: string;
+  vip: number;
+  birthday: string | null;
+  deathday: string | null;
+  thumbhash_st: string | null;
+  is_birthday: boolean;
+}
+
+const FEATURED_PEOPLE_STORAGE_KEY = "vc_featured_people_v1";
+let featuredPeopleMemoryCache: { dateKey: string; limit: number; items: FeaturedPerson[] } | null = null;
+let featuredPeopleInFlight: Promise<FeaturedPerson[]> | null = null;
+
+function getMadridDateKey(): string {
+  try {
+    return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Madrid" }).format(new Date());
+  } catch {
+    return new Date().toISOString().slice(0, 10);
+  }
+}
+
+function isValidFeaturedPerson(item: unknown): item is FeaturedPerson {
+  if (!item || typeof item !== "object") return false;
+  const r = item as Record<string, unknown>;
+  return typeof r.id === "number" && typeof r.name === "string" && typeof r.slug === "string";
+}
+
+/**
+ * Obtiene las figuras VIP destacadas del día (efemérides + rotación diaria determinista).
+ * Usa caché en RAM + sessionStorage por fecha para garantizar 0 ms al regresar a la portada.
+ */
+export async function fetchFeaturedPeople(limit = 12): Promise<FeaturedPerson[]> {
+  const safeLimit = Math.max(1, Math.min(24, Math.floor(limit) || 12));
+  const dateKey = getMadridDateKey();
+
+  if (
+    featuredPeopleMemoryCache &&
+    featuredPeopleMemoryCache.dateKey === dateKey &&
+    featuredPeopleMemoryCache.limit === safeLimit
+  ) {
+    return featuredPeopleMemoryCache.items;
+  }
+
+  if (typeof sessionStorage !== "undefined") {
+    try {
+      const raw = sessionStorage.getItem(FEATURED_PEOPLE_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { dateKey?: string; limit?: number; items?: unknown[] };
+        if (
+          parsed.dateKey === dateKey &&
+          parsed.limit === safeLimit &&
+          Array.isArray(parsed.items) &&
+          parsed.items.length > 0 &&
+          parsed.items.every(isValidFeaturedPerson)
+        ) {
+          featuredPeopleMemoryCache = { dateKey, limit: safeLimit, items: parsed.items };
+          return parsed.items;
+        }
+      }
+    } catch {
+      // sessionStorage no disponible o corrupto
+    }
+  }
+
+  if (featuredPeopleInFlight) {
+    return featuredPeopleInFlight;
+  }
+
+  featuredPeopleInFlight = (async (): Promise<FeaturedPerson[]> => {
+    try {
+      let rows: unknown = null;
+
+      if (canUseEdgeApi()) {
+        try {
+          const response = await fetch(`/api/rpc/get_featured_people?limit=${safeLimit}`, {
+            method: "GET",
+            headers: { Accept: "application/json" }
+          });
+          if (response.ok) {
+            rows = await response.json();
+          }
+        } catch {
+          // Fallback resiliente a Supabase SDK
+        }
+      }
+
+      if (!Array.isArray(rows)) {
+        const supabase = await getSupabase();
+        const { data, error } = await supabase.rpc("get_featured_people", {
+          p_date: dateKey,
+          p_limit: safeLimit
+        });
+        if (error) {
+          if (import.meta.env.DEV) {
+            console.warn("[API] Error cargando get_featured_people:", error.message);
+          }
+          return [];
+        }
+        rows = data;
+      }
+
+      const items = (Array.isArray(rows) ? rows : []).filter(isValidFeaturedPerson);
+      if (items.length > 0) {
+        featuredPeopleMemoryCache = { dateKey, limit: safeLimit, items };
+        if (typeof sessionStorage !== "undefined") {
+          try {
+            sessionStorage.setItem(
+              FEATURED_PEOPLE_STORAGE_KEY,
+              JSON.stringify({ dateKey, limit: safeLimit, items })
+            );
+          } catch {
+            // Cuota o modo privado estricto
+          }
+        }
+      }
+      return items;
+    } catch (err) {
+      if (import.meta.env.DEV) {
+        console.warn("[API] Excepción en fetchFeaturedPeople:", err);
+      }
+      return [];
+    } finally {
+      featuredPeopleInFlight = null;
+    }
+  })();
+
+  return featuredPeopleInFlight;
+}

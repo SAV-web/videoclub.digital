@@ -470,11 +470,12 @@ export function updateLandingHeroVisibility(preMeasuredScrollY?: number): void {
   }
 
   if (shouldShow) {
-    if (currentScrollY > 45) {
+    if (currentScrollY > 240) {
       hero.classList.add(CSS_CLASSES.HERO_SCROLLED_AWAY);
-    } else if (currentScrollY < 15) {
+    } else if (currentScrollY < 180) {
       hero.classList.remove(CSS_CLASSES.HERO_SCROLLED_AWAY);
     }
+    appEvents.emit("landingHero:visible");
   } else {
     hero.classList.remove(CSS_CLASSES.HERO_SCROLLED_AWAY);
   }

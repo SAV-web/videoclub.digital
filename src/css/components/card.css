@@ -259,6 +259,11 @@
   justify-content: center;
 }
 
+.movie-card-title-link {
+  color: inherit;
+  text-decoration: none;
+}
+
 .movie-card:not(.is-quick-view) .movie-summary h3 {
   margin-bottom: 0;
   line-height: 1.1;

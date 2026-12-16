@@ -589,6 +589,97 @@ async function handlePersonCollaboratorsProxy(request, url, { supabaseUrl, supab
   return new Response(upstream.body, { status: upstream.status, headers: errHeaders });
 }
 
+/**
+ * Proxy cacheado para la tira de Directores y Figuras Destacadas del escaparate inicial.
+ * Resuelve la fecha canónica en Europe/Madrid y cachea el resultado por día en Cloudflare Edge.
+ */
+async function handleFeaturedPeopleProxy(request, url, { supabaseUrl, supabaseAnonKey }, ctx) {
+  if (request.method === "OPTIONS") {
+    return new Response(null, {
+      status: 204,
+      headers: {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Accept",
+        "Access-Control-Max-Age": "86400"
+      }
+    });
+  }
+
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return new Response(JSON.stringify({ error: "Method Not Allowed" }), {
+      status: 405,
+      headers: {
+        "Content-Type": "application/json",
+        "Allow": "GET, HEAD, OPTIONS",
+        "Cache-Control": "no-store",
+        "Access-Control-Allow-Origin": "*"
+      }
+    });
+  }
+
+  const rawLimit = Number.parseInt(url.searchParams.get("limit") || "12", 10);
+  const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(rawLimit, 24)) : 12;
+
+  let todayKey;
+  try {
+    todayKey = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Madrid" }).format(new Date());
+  } catch (_) {
+    todayKey = new Date().toISOString().slice(0, 10);
+  }
+
+  const cache = caches.default;
+  const cacheKeyUrl = new URL("/_edge_cache/rpc/get_featured_people", url.origin);
+  cacheKeyUrl.searchParams.set("d", todayKey);
+  cacheKeyUrl.searchParams.set("l", String(limit));
+  const cacheKey = new Request(cacheKeyUrl.toString(), { method: "GET" });
+
+  const cached = await cache.match(cacheKey);
+  if (cached) {
+    const hitHeaders = new Headers(cached.headers);
+    hitHeaders.set("X-Edge-Cache", "HIT");
+    hitHeaders.set("Access-Control-Allow-Origin", "*");
+    return new Response(request.method === "HEAD" ? null : cached.body, {
+      status: cached.status,
+      statusText: cached.statusText,
+      headers: hitHeaders
+    });
+  }
+
+  const upstream = await fetch(`${supabaseUrl}/rest/v1/rpc/get_featured_people`, {
+    method: "POST",
+    headers: createSupabaseHeaders(supabaseAnonKey, true),
+    body: JSON.stringify({ p_date: todayKey, p_limit: limit })
+  });
+
+  if (upstream.ok) {
+    const upstreamBody = await upstream.text();
+    const responseToCache = new Response(upstreamBody, {
+      status: 200,
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "public, max-age=1800, s-maxage=21600, stale-while-revalidate=43200",
+        "X-Edge-Cache": "MISS",
+        "X-Featured-Date": todayKey,
+        "X-Content-Type-Options": "nosniff",
+        "Access-Control-Allow-Origin": "*"
+      }
+    });
+    ctx?.waitUntil?.(cache.put(cacheKey, responseToCache.clone()));
+    return request.method === "HEAD"
+      ? new Response(null, { status: 200, headers: responseToCache.headers })
+      : responseToCache;
+  }
+
+  const errHeaders = new Headers(upstream.headers);
+  errHeaders.set("Access-Control-Allow-Origin", "*");
+  errHeaders.set("Cache-Control", "no-store, no-cache");
+  return new Response(request.method === "HEAD" ? null : upstream.body, {
+    status: upstream.status,
+    headers: errHeaders
+  });
+}
+
 async function handleVipSlugsProxy(request, url, { supabaseUrl, supabaseAnonKey }, ctx) {
   if (request.method === "OPTIONS") {
     return new Response(null, {
@@ -1108,6 +1199,9 @@ export default {
     }
     if (url.pathname === "/api/rpc/get_person_collaborators") {
       return handlePersonCollaboratorsProxy(request, url, envCfg, ctx);
+    }
+    if (url.pathname === "/api/rpc/get_featured_people") {
+      return handleFeaturedPeopleProxy(request, url, envCfg, ctx);
     }
     if (url.pathname.startsWith("/api/rpc/")) {
       const rpcName = url.pathname.slice("/api/rpc/".length);

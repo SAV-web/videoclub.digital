@@ -76,6 +76,7 @@ export interface AppEventPayloads {
   'state:changed': { path: string; value: unknown; oldValue: unknown };
   'page:requestChange': { direction: number; target: 'first' | 'last' };
   'auth:requested': undefined;
+  'landingHero:visible': undefined;
 }
 
 export const appEvents = {

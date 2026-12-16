@@ -110,12 +110,32 @@ const LEGAL_MODAL_HTML = `
           </p>
           <p>
             <strong>Propiedad Intelectual y Contenidos:</strong> Los títulos,
-            sinopsis, nombres de películas y materiales promocionales (como
-            pósters o imágenes de referencia) mostrados en la plataforma
-            pertenecen a sus respectivos productores, distribuidores o
-            titulares de derechos, y se utilizan bajo un propósito
-            estrictamente divulgativo y de reseña cultural, sin ánimo de
-            lucro.
+            sinopsis, biografías, carátulas, carteles, retratos, logotipos y
+            demás materiales promocionales o identificativos mostrados en la
+            plataforma pertenecen a sus respectivos titulares de derechos
+            (productoras, distribuidoras, estudios y autores) y se muestran
+            únicamente con fines identificativos, divulgativos y de reseña
+            cultural, sin ánimo de lucro. videoclub.digital es un proyecto
+            independiente y no está afiliado, patrocinado ni avalado por
+            ninguno de los estudios, plataformas o bases de datos mencionados.
+          </p>
+          <p>
+            <strong>Fuentes de valoraciones:</strong> Las notas y el número de
+            votos de IMDb y FilmAffinity se muestran con fines meramente
+            informativos y pertenecen a sus respectivos titulares. Fuentes:
+            IMDb y FilmAffinity. Se trata de una copia fechada que puede
+            diferir de la valoración vigente; para consultar la puntuación
+            actualizada, utiliza el enlace directo a la ficha original.
+          </p>
+          <p>
+            <strong>Retirada de contenidos:</strong> Si eres titular de
+            derechos sobre algún contenido publicado en esta web (por ejemplo,
+            una imagen, texto o dato) y consideras que su uso vulnera tus
+            derechos, escribe a
+            <a href="mailto:videoclub.digital@hotmail.com">videoclub.digital@hotmail.com</a>
+            indicando la URL exacta, acreditando tu titularidad e incluyendo un
+            medio de contacto. Revisaremos la solicitud y, cuando proceda,
+            retiraremos o corregiremos el contenido a la mayor brevedad.
           </p>
           <p>
             <strong>Enlaces Externos:</strong> La web proporciona enlaces a

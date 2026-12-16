@@ -8,6 +8,7 @@
 -- 3. Esquema Base Idempotente (14 Tablas) y Nota SSOT de RPCs Externas:
 --    -> database/functions/search_movies_offset.sql
 --    -> database/functions/get_person_collaborators.sql
+--    -> database/functions/get_featured_people.sql
 --    -> database/tests/data_tests.sql
 -- 4. Tablas de Usuario y Triggers (user_movie_entries)
 -- 5. Rendimiento: Índices, Vistas Materializadas y Funciones RPC de Sugerencias
@@ -91,8 +92,9 @@ END; $$;
 -- Las RPCs extensas y tests se mantienen sin duplicar en sus archivos propios:
 --   1. database/functions/search_movies_offset.sql
 --   2. database/functions/get_person_collaborators.sql
---   3. database/tests/data_tests.sql
--- En instancias nuevas, ejecuta este script maestro y después esos 3 archivos.
+--   3. database/functions/get_featured_people.sql
+--   4. database/tests/data_tests.sql
+-- En instancias nuevas, ejecuta este script maestro y después esos 4 archivos.
 -- =================================================================
 
 CREATE TABLE IF NOT EXISTS public.countries (

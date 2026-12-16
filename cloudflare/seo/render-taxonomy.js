@@ -39,6 +39,7 @@ export function renderSpaMovieCard(movie, index, siteOrigin, baseUrl = '/') {
   const displayOriginalTitle = movie.original_title?.trim() || title;
   const slug = movie.slug || '';
   const movieUrl = `${siteOrigin}/titulo/${slug}/`;
+  const movieDetailHref = slug ? `${baseUrl}titulo/${encodeURIComponent(slug)}/` : `${baseUrl}?movie=${movie.id}`;
   const posterUrl = `${siteOrigin}${getPosterUrl(slug)}`;
 
   // Estrellas continuas (0-3), clip-path y barras de votos FilmAffinity / IMDb
@@ -132,7 +133,7 @@ export function renderSpaMovieCard(movie, index, siteOrigin, baseUrl = '/') {
           <div class="movie-info movie-summary">
             <div class="title-director-block">
               <h3 data-template="title" class="${titleLengthClass}">
-                <a href="${baseUrl}?movie=${movie.id}" class="movie-card-title-link" style="color:inherit; text-decoration:none;">${escapeHtml(title)}</a>
+                <a href="${escapeHtml(movieDetailHref)}" class="movie-card-title-link" style="color:inherit; text-decoration:none;">${escapeHtml(title)}</a>
               </h3>
               <div class="front-director-info" data-template="director">
                 ${directorsHtml}
@@ -206,7 +207,7 @@ export function renderSpaMovieCard(movie, index, siteOrigin, baseUrl = '/') {
 
           ${displayOriginalTitle ? `
             <div class="back-original-title-wrapper">
-              <a href="${baseUrl}?movie=${movie.id}" class="back-original-title-link" aria-label="Abrir ${escapeHtml(title)} en el videoclub" title="Abrir en el videoclub">
+              <a href="${escapeHtml(movieDetailHref)}" class="back-original-title-link" aria-label="Ver ficha completa de ${escapeHtml(title)}" title="Ver ficha completa">
                 <span data-template="original-title" class="${origTitleLengthClass}">${escapeHtml(displayOriginalTitle)}</span>
               </a>
             </div>

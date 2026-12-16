@@ -4,7 +4,7 @@ import { getUserDataForMovie, updateUserDataForMovie, appEvents } from "../../st
 import { saveLocalEntryWithMovieLazy, scheduleSyncLazy } from "../../localSyncBridge.js";
 import { showToast, areInteractionsLocked } from "../../ui.js";
 import { handleRatingClick, updateRatingUI, setupCardRatings, resolveRatingMutationOnWatchlist } from "../rating.js";
-import { normalizeMovieId } from "../../contracts.js";
+import { getAppBasePath, normalizeMovieId } from "../../contracts.js";
 import { preserveHyphenatedWords } from "../../../shared/formatters.js";
 import type { MappedMovie, PersonDetails, UserMovieEntry, MovieCardElement } from "../../types.js";
 import {
@@ -543,9 +543,17 @@ export function handleCardClick(this: MovieCardElement | void, event: MouseEvent
     return;
   }
 
-  // 6. Enlaces Externos
+  // 6. Enlaces Externos y enlace semántico SEO al título (/titulo/{slug}/)
   const link = target.closest("a");
   if (link && link.href && link.origin !== location.origin) return;
+
+  if (link && link.classList.contains("movie-card-title-link")) {
+    // Permitir abrir la ficha SEO en nueva pestaña con Ctrl/Cmd/Shift/Alt o botón central
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
+      return;
+    }
+    event.preventDefault();
+  }
 
   // 7. Apertura Modal (Modo Muro) - Solo si NO estamos ya dentro del modal
   const isInsideModal = card.classList.contains('is-quick-view') || !!card.closest('#quick-view-content');
@@ -633,7 +641,15 @@ export function populateCard(card: MovieCardElement, movie: MappedMovie, index: 
   // --- TEXTOS BÁSICOS ---
   const titleEl = front.querySelector<HTMLElement>(SELECTORS.TITLE);
   if (titleEl && movie.title) {
-    titleEl.textContent = movie.title;
+    if (movie.slug) {
+      const titleLink = document.createElement("a");
+      titleLink.className = "movie-card-title-link";
+      titleLink.href = `${getAppBasePath()}/titulo/${encodeURIComponent(movie.slug)}/`;
+      titleLink.textContent = movie.title;
+      titleEl.replaceChildren(titleLink);
+    } else {
+      titleEl.textContent = movie.title;
+    }
     titleEl.title = movie.title;
     applyLengthBasedClass(titleEl, movie.title, CARD_TITLE_THRESHOLDS, true);
   }

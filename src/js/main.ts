@@ -82,6 +82,11 @@ import {
   unflipAllCards,
   initRevertActionListeners
 } from "./components/card/index.js";
+import {
+  initLandingShowcase,
+  ensureFeaturedPeopleLoaded,
+  cleanupLandingShowcase
+} from "./components/landingShowcase.js";
 
 
 // Interfaces para carga dinámica de módulos
@@ -1210,6 +1215,28 @@ export function init(): void {
 
   readUrlAndSetState();
   appEvents.emit("updateSidebarUI");
+
+  const navigateFromShowcase = (targetHref: string): void => {
+    saveCurrentScrollPosition();
+    const basePrefix = getAppBasePath();
+    const normalizedTarget = targetHref.startsWith("/") ? targetHref : `/${targetHref}`;
+    const fullTarget = `${basePrefix}${normalizedTarget}`;
+    try {
+      window.history.pushState({ path: fullTarget, scrollY: 0 }, "", fullTarget);
+    } catch {
+      window.location.assign(fullTarget);
+      return;
+    }
+    readUrlAndSetState();
+    appEvents.emit("updateSidebarUI");
+    loadAndRenderMovies(getCurrentPage(), { replaceHistory: true, forceSkeleton: true });
+  };
+
+  initLandingShowcase(navigateFromShowcase);
+  mainUnsubscribers.push(cleanupLandingShowcase);
+  mainUnsubscribers.push(appEvents.on("landingHero:visible", () => {
+    void ensureFeaturedPeopleLoaded();
+  }));
 
   // Iniciar la carga y renderizado del catálogo INMEDIATAMENTE
   loadAndRenderMovies(getCurrentPage(), { replaceHistory: true, forceSkeleton: true, restoreScrollY: initialScrollY })
