@@ -2,11 +2,12 @@
 # robots.txt — videoclub.digital
 # =================================================================
 # Política:
-# - Buscadores tradicionales (Googlebot, BingBot, Applebot...) y
-#   agentes/buscadores IA en tiempo real (OAI-SearchBot, ChatGPT-User,
-#   PerplexityBot, Perplexity-User, Claude-SearchBot, Claude-User...):
+# - Buscadores tradicionales (Googlebot, BingBot, Applebot...),
+#   buscadores/agentes IA en tiempo real (OAI-SearchBot, ChatGPT-User,
+#   PerplexityBot, Perplexity-User, Claude-SearchBot, Claude-User...) y
+#   Google-Extended (necesario para grounding/lectura en vivo de Gemini):
 #   PERMITIDOS (heredan User-agent: * -> Allow: /).
-# - Rastreadores de entrenamiento masivo / scrapers sin retorno:
+# - Rastreadores exclusivamente de entrenamiento masivo / scrapers sin retorno:
 #   BLOQUEADOS explícitamente más abajo.
 # =================================================================
 
@@ -17,7 +18,6 @@ Content-Signal: search=yes, ai-train=no, ai-input=yes
 # --- Rastreadores de entrenamiento IA y scrapers masivos ---
 User-agent: GPTBot
 User-agent: ClaudeBot
-User-agent: Google-Extended
 User-agent: Applebot-Extended
 User-agent: CCBot
 User-agent: Bytespider
