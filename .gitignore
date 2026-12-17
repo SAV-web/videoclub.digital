@@ -34,3 +34,7 @@ cloudflare/dist
 
 # Entorno de desarrollo / memoria MCP
 .codebase-memory/
+
+# Playwright E2E artifacts
+test-results/
+playwright-report/

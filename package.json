@@ -16,9 +16,11 @@
     "generate:vip-manifest": "node scripts/generate-vip-manifest.mjs",
     "generate:sitemap": "node scripts/generate-sitemap.mjs",
     "deploy:worker": "npm run prepare:worker && npx wrangler deploy",
-    "test": "node --test --test-reporter=spec tests/*.test.mjs"
+    "test": "node --test --test-reporter=spec tests/*.test.mjs",
+    "test:e2e": "playwright test"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.0",
     "esbuild": "^0.28.2",
     "typescript": "~5.9.3",
     "vite": "^6.4.3"
