@@ -359,7 +359,7 @@ export function initSidebar(): void {
           svg.setAttribute("viewBox", iconData.vb || "0 0 24 24");
           svg.setAttribute("class", `sidebar-platform-icon ${iconData.class || ''}`);
           svg.setAttribute("fill", "currentColor");
-          svg.innerHTML = `<use href="#${iconData.id}"></use>`;
+          svg.innerHTML = `<use href="/sprite.svg#${iconData.id}"></use>`;
           link.appendChild(svg);
         }
 

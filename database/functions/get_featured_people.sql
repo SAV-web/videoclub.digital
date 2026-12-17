@@ -3,7 +3,8 @@
 -- =========================================================================
 -- Devuelve hasta `p_limit` (por defecto 12) figuras VIP con retrato verificado
 -- (`thumbhash_st IS NOT NULL`) para la tira de directores y figuras destacadas:
---   1. Prioriza efemérides del día (cumpleaños en `p_date`, máx. 6, por `vip ASC`).
+--   1. Prioriza efemérides del día (cumpleaños en `p_date`, máx. 6, por `vip ASC`,
+--      excluyendo duplas/colectivos con `components` informado).
 --   2. Completa el resto de forma determinista por fecha usando `md5(slug:YYYY-MM-DD)`
 --      sobre el pool top editorial (`vip BETWEEN 1 AND 350`).
 -- =========================================================================
@@ -52,6 +53,7 @@ AS $function$
         WHERE p.vip > 0
           AND p.thumbhash_st IS NOT NULL
           AND p.birthday IS NOT NULL
+          AND (p.components IS NULL OR pg_catalog.btrim(p.components) = '')
           AND EXTRACT(MONTH FROM p.birthday) = EXTRACT(MONTH FROM pr.ref_date)
           AND EXTRACT(DAY FROM p.birthday) = EXTRACT(DAY FROM pr.ref_date)
         ORDER BY p.vip ASC
